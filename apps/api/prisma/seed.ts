@@ -5,27 +5,15 @@
 import { PrismaClient, type Prisma } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { existsSync } from 'node:fs';
-import { DEMO_USER, SCHEMA_VERSION, analyze, type CraneInputs } from '@crane/shared';
+import { DEMO_USER, ENGINE_VERSION, PRESETS, SCHEMA_VERSION, analyze, evaluateDesign } from '@crane/shared';
 import { withPoolDefaults } from '../src/db';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
-const SEEDS: { name: string; notes: string; inputs: CraneInputs }[] = [
-  {
-    name: 'Fabrication shop bay: 5 t × 15 m',
-    notes: 'Single-girder bay crane over the welding line. Pendant control. Runway rail height to be confirmed on site.',
-    inputs: { craneType: 'single-girder', capacityT: 5, dutyGroup: 4, spanM: 15, liftHeightM: 6.3, trolleyPositionPct: 50, lowHeadroomHoist: false, railType: 'auto' },
-  },
-  {
-    name: 'Assembly hall: 20 t × 18 m',
-    notes: 'General-purpose double-girder crane for machine assembly. Group A5.',
-    inputs: { craneType: 'double-girder', capacityT: 20, dutyGroup: 5, spanM: 18, liftHeightM: 9, trolleyPositionPct: 30, lowHeadroomHoist: false, railType: 'auto' },
-  },
-  {
-    name: 'Steel store: 32 t × 24 m',
-    notes: 'Intensive-duty crane serving a coil store. Check headroom against the roof truss before quoting.',
-    inputs: { craneType: 'double-girder', capacityT: 32, dutyGroup: 6, spanM: 24, liftHeightM: 12, trolleyPositionPct: 50, lowHeadroomHoist: false, railType: 'A75' },
-  },
+const SEEDS: { name: string; notes: string; preset: string }[] = [
+  { name: 'Reference sheet: 10 t × 25 m', notes: 'Reproduces the company sample drawing: single girder, low-headroom hoist, FEM A5, 7.9 m lift. Weights, hook approaches and rail height are the sample values.', preset: 'reference-10t' },
+  { name: 'Fabrication shop bay: 5 t × 15 m', notes: 'Light bay crane over the welding line. Pendant control. Weights and supply power still to be confirmed with the hoist maker.', preset: 'workshop-5t' },
+  { name: 'Heavy bay: 20 t × 18 m', notes: 'Top of the single-girder range. The checks panel suggests considering a double girder. Check headroom against the roof truss before quoting.', preset: 'heavy-20t' },
 ];
 
 // Admin task: prefer the direct (non-pooled) connection when one is configured.
@@ -39,8 +27,9 @@ try {
   });
   await db.design.deleteMany({ where: { userId: user.id } });
   for (const s of SEEDS) {
-    const a = analyze(s.inputs);
-    if (!a.ok || !a.inputs) throw new Error(`Seed design "${s.name}" is invalid: ${JSON.stringify(a.issues)}`);
+    const preset = PRESETS.find((p) => p.id === s.preset);
+    const a = analyze(preset?.inputs);
+    if (!a.ok || !a.inputs || !a.model) throw new Error(`Seed design "${s.name}" is invalid: ${JSON.stringify(a.issues)}`);
     await db.design.create({
       data: {
         userId: user.id,
@@ -49,8 +38,17 @@ try {
         craneType: a.inputs.craneType,
         capacityT: a.inputs.capacityT,
         spanM: a.inputs.spanM,
-        inputs: a.inputs as unknown as Prisma.InputJsonValue,
-        schemaVersion: SCHEMA_VERSION,
+        currentVersion: 1,
+        versions: {
+          create: {
+            n: 1,
+            schemaVersion: SCHEMA_VERSION,
+            engineVersion: ENGINE_VERSION,
+            inputs: a.inputs as unknown as Prisma.InputJsonValue,
+            checks: evaluateDesign(a.model) as unknown as Prisma.InputJsonValue,
+            note: 'Seeded',
+          },
+        },
       },
     });
   }

@@ -20,7 +20,7 @@ export function LoginPage() {
   const [busy, setBusy] = useState<'form' | 'demo' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const hero = useMemo(() => PRESETS[2]!.inputs, []);
+  const hero = useMemo(() => PRESETS[0]!.inputs, []);
 
   const from = (location.state as { from?: string } | null)?.from ?? '/';
   if (status === 'authed') return <Navigate to={from} replace />;
@@ -74,7 +74,7 @@ export function LoginPage() {
           Choose capacity, span, lift height and duty. Get a general-arrangement sheet with front, plan and end views, and see which dimensions are standard and which are estimates.
         </Typography>
         <Box sx={{ maxWidth: 620, bgcolor: '#fff', p: 1, borderRadius: 1, boxShadow: '0 8px 30px rgba(0,0,0,.35)' }} aria-hidden>
-          <SheetPreview inputs={hero} name="Assembly hall: 20 t × 18 m" />
+          <SheetPreview inputs={hero} name="Reference sheet: 10 t × 25 m" />
         </Box>
       </Box>
 

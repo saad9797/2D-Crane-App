@@ -258,8 +258,8 @@ describe('designs: create and validate', () => {
     const { token } = await signUp();
     const r = await newDesign(token, { inputs: { ...DEFAULT_INPUTS, capacityT: 2, spanM: 6 } });
     expect(r.status).toBe(201);
-    expect(r.body.design).toMatchObject({ name: 'Test crane', revision: 1, schemaVersion: 1, capacityT: 2, spanM: 6, craneType: 'double-girder' });
-    expect(r.body.warnings.map((w: { code: string }) => w.code).sort()).toEqual(['double_capacity_low', 'span_short']);
+    expect(r.body.design).toMatchObject({ name: 'Test crane', version: 1, schemaVersion: 2, capacityT: 2, spanM: 6, craneType: 'single-girder' });
+    expect(r.body.warnings.map((w: { code: string }) => w.code).sort()).toEqual(['span_short']);
   });
 
   it('400 for malformed values, 422 for broken engineering rules, with field paths', async () => {
@@ -296,7 +296,7 @@ describe('designs: create and validate', () => {
       expect(r.status, JSON.stringify(inputs)).toBe(400);
     }
     expect((await newDesign(token, { userId: 'victim' })).status).toBe(400);
-    expect((await newDesign(token, { revision: 9 })).status).toBe(400);
+    expect((await newDesign(token, { version: 9 })).status).toBe(400);
     expect((await newDesign(token, { name: '' })).status).toBe(400);
     expect((await newDesign(token, { name: '   ' })).status).toBe(400);
     expect((await newDesign(token, { name: 'x'.repeat(121) })).status).toBe(400);
@@ -373,33 +373,33 @@ describe('designs: list, read, update, duplicate, delete', () => {
     expect((await req().get(`${API}/designs/${id}`)).status).toBe(401);
   });
 
-  it('updates with optimistic concurrency and bumps the revision', async () => {
+  it('updates with optimistic concurrency and bumps the version', async () => {
     const { token } = await signUp();
     const created = (await newDesign(token)).body.design;
     const inputs: CraneInputs = { ...DEFAULT_INPUTS, spanM: 24, capacityT: 16 };
-    const upd = await req().put(`${API}/designs/${created.id}`).set(auth(token)).send({ name: 'Renamed', notes: 'new', inputs, revision: 1 });
+    const upd = await req().put(`${API}/designs/${created.id}`).set(auth(token)).send({ name: 'Renamed', notes: 'new', inputs, expectedVersion: 1 });
     expect(upd.status).toBe(200);
-    expect(upd.body.design).toMatchObject({ name: 'Renamed', revision: 2, spanM: 24, capacityT: 16 });
+    expect(upd.body.design).toMatchObject({ name: 'Renamed', version: 2, spanM: 24, capacityT: 16 });
     expect(new Date(upd.body.design.updatedAt).getTime()).toBeGreaterThanOrEqual(new Date(created.updatedAt).getTime());
 
-    const stale = await req().put(`${API}/designs/${created.id}`).set(auth(token)).send({ name: 'Stale write', notes: '', inputs, revision: 1 });
+    const stale = await req().put(`${API}/designs/${created.id}`).set(auth(token)).send({ name: 'Stale write', notes: '', inputs, expectedVersion: 1 });
     expect(stale.status).toBe(409);
-    expect(stale.body).toMatchObject({ code: 'revision_conflict', yourRevision: 1 });
-    expect(stale.body.current).toMatchObject({ name: 'Renamed', revision: 2 });
+    expect(stale.body).toMatchObject({ code: 'version_conflict', yourVersion: 1 });
+    expect(stale.body.current).toMatchObject({ name: 'Renamed', version: 2 });
     expect((await req().get(`${API}/designs/${created.id}`).set(auth(token))).body.design.name).toBe('Renamed');
   });
 
-  it('validates updates (400 shape, 422 rules, 400 missing revision) without changing the row', async () => {
+  it('validates updates (400 shape, 422 rules, 400 missing expectedVersion) without changing the row', async () => {
     const { token } = await signUp();
     const created = (await newDesign(token)).body.design;
     const put = (body: Record<string, unknown>) => req().put(`${API}/designs/${created.id}`).set(auth(token)).send(body);
     expect((await put({ name: 'x', inputs: DEFAULT_INPUTS })).status).toBe(400);
-    expect((await put({ name: 'x', inputs: DEFAULT_INPUTS, revision: 0 })).status).toBe(400);
-    expect((await put({ name: 'x', inputs: DEFAULT_INPUTS, revision: 1.5 })).status).toBe(400);
-    expect((await put({ name: 'x', inputs: { ...DEFAULT_INPUTS, spanM: 99 }, revision: 1 })).status).toBe(400);
-    expect((await put({ name: 'x', inputs: { ...DEFAULT_INPUTS, lowHeadroomHoist: true }, revision: 1 })).status).toBe(422);
+    expect((await put({ name: 'x', inputs: DEFAULT_INPUTS, expectedVersion: 0 })).status).toBe(400);
+    expect((await put({ name: 'x', inputs: DEFAULT_INPUTS, expectedVersion: 1.5 })).status).toBe(400);
+    expect((await put({ name: 'x', inputs: { ...DEFAULT_INPUTS, spanM: 99 }, expectedVersion: 1 })).status).toBe(400);
+    expect((await put({ name: 'x', inputs: { ...DEFAULT_INPUTS, capacityT: 25 }, expectedVersion: 1 })).status).toBe(422);
     const row = await db.design.findUniqueOrThrow({ where: { id: created.id } });
-    expect(row.revision).toBe(1);
+    expect(row.currentVersion).toBe(1);
     expect(row.name).toBe('Test crane');
   });
 
@@ -408,24 +408,24 @@ describe('designs: list, read, update, duplicate, delete', () => {
     const b = await signUp();
     const id = (await newDesign(a.token)).body.design.id as string;
     const as = (m: 'put' | 'post' | 'delete' | 'get', path: string, body?: object) => req()[m](`${API}/designs/${id}${path}`).set(auth(b.token)).send(body);
-    expect((await as('put', '', { name: 'hijack', inputs: DEFAULT_INPUTS, revision: 1 })).status).toBe(403);
+    expect((await as('put', '', { name: 'hijack', inputs: DEFAULT_INPUTS, expectedVersion: 1 })).status).toBe(403);
     expect((await as('post', '/duplicate')).status).toBe(403);
     expect((await as('delete', '')).status).toBe(403);
     expect((await as('get', '/export/pdf')).status).toBe(403);
     const row = await db.design.findUniqueOrThrow({ where: { id } });
-    expect([row.name, row.revision, row.userId]).toEqual(['Test crane', 1, a.id]);
+    expect([row.name, row.currentVersion, row.userId]).toEqual(['Test crane', 1, a.id]);
   });
 
-  it('two simultaneous edits from the same revision: exactly one wins, the other gets 409', async () => {
+  it('two simultaneous edits from the same version: exactly one wins, the other gets 409', async () => {
     const { token } = await signUp();
     const created = (await newDesign(token)).body.design;
-    const send = (name: string) => req().put(`${API}/designs/${created.id}`).set(auth(token)).send({ name, notes: '', inputs: DEFAULT_INPUTS, revision: 1 });
+    const send = (name: string) => req().put(`${API}/designs/${created.id}`).set(auth(token)).send({ name, notes: '', inputs: DEFAULT_INPUTS, expectedVersion: 1 });
     const results = await Promise.all([send('Editor A'), send('Editor B'), send('Editor C')]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409]);
-    expect((await db.design.findUniqueOrThrow({ where: { id: created.id } })).revision).toBe(2);
+    expect((await db.design.findUniqueOrThrow({ where: { id: created.id } })).currentVersion).toBe(2);
   });
 
-  it('duplicates with a copied name and fresh revision, and truncates long names', async () => {
+  it('duplicates with a copied name and fresh version, and truncates long names', async () => {
     const { token } = await signUp();
     const long = 'N'.repeat(120);
     const created = (await newDesign(token, { name: long })).body.design;
@@ -434,7 +434,7 @@ describe('designs: list, read, update, duplicate, delete', () => {
     expect(dup.body.design.id).not.toBe(created.id);
     expect(dup.body.design.name.length).toBe(120);
     expect(dup.body.design.name.startsWith('Copy of ')).toBe(true);
-    expect(dup.body.design.revision).toBe(1);
+    expect(dup.body.design.version).toBe(1);
     expect(dup.body.design.inputs).toEqual(created.inputs);
   });
 
@@ -456,13 +456,13 @@ describe('designs: list, read, update, duplicate, delete', () => {
 
 describe('render and export', () => {
   it('POST /render returns derived dimensions and the drawing, without authentication', async () => {
-    const r = await req().post(`${API}/render`).send({ inputs: PRESETS[2]!.inputs });
+    const r = await req().post(`${API}/render`).send({ inputs: PRESETS[0]!.inputs });
     expect(r.status).toBe(200);
     expect(r.body.valid).toBe(true);
     const keys = r.body.derived.dims.map((d: { key: string }) => d.key);
-    expect(keys).toEqual(expect.arrayContaining(['span', 'girderDepth', 'wheelbase', 'headroom', 'hookApproach']));
+    expect(keys).toEqual(expect.arrayContaining(['span', 'girderDepth', 'wheelbase', 'headroom', 'hookApproachL', 'hookApproachR']));
     const span = r.body.derived.dims.find((d: { key: string }) => d.key === 'span');
-    expect(span).toMatchObject({ value: 18000, status: 'input', unit: 'mm' });
+    expect(span).toMatchObject({ value: 25000, status: 'input', unit: 'mm' });
     expect(r.body.derived.assumptions.length).toBeGreaterThan(3);
     expect(r.body.drawing.svg).toMatch(/^<svg/);
     expect(r.body.drawing.views).toHaveLength(3);
@@ -490,16 +490,16 @@ describe('render and export', () => {
   it('exports SVG with escaped names, PDF with a PDF header, DXF that parses back', async () => {
     const post = (fmt: string, body: object) => req().post(`${API}/export/${fmt}`).send(body).buffer(true).parse(binary);
     const name = '<b>Hall</b> "A" & Ø';
-    const svg = await post('svg', { inputs: DEFAULT_INPUTS, name, revision: 3 });
+    const svg = await post('svg', { inputs: DEFAULT_INPUTS, name, version: 3 });
     expect(svg.status).toBe(200);
     expect(svg.headers['content-type']).toMatch(/image\/svg\+xml/);
-    expect(svg.headers['content-disposition']).toMatch(/attachment; filename="bHallb-A-rev3\.svg"/);
+    expect(svg.headers['content-disposition']).toMatch(/attachment; filename="bHallb-A-v3\.svg"/);
     const svgText = (svg.body as Buffer).toString('utf8');
     expect(svgText).toContain('xmlns="http://www.w3.org/2000/svg"');
     expect(svgText).not.toContain('<b>Hall');
     expect(svgText).toContain('&lt;b&gt;Hall&lt;/b&gt;');
 
-    const pdf = await post('pdf', { inputs: DEFAULT_INPUTS, name, revision: 1 });
+    const pdf = await post('pdf', { inputs: DEFAULT_INPUTS, name, version: 1 });
     expect(pdf.status).toBe(200);
     const pdfBuf = pdf.body as Buffer;
     expect(pdf.headers['content-type']).toBe('application/pdf');
@@ -520,15 +520,15 @@ describe('render and export', () => {
     expect((await req().post(`${API}/export/png`).send({ inputs: DEFAULT_INPUTS })).status).toBe(400);
     expect((await req().post(`${API}/export/svg`).send({ inputs: { ...DEFAULT_INPUTS, spanM: 0 } })).status).toBe(400);
     expect((await req().post(`${API}/export/svg`).send({ inputs: { ...DEFAULT_INPUTS, craneType: 'single-girder', capacityT: 50 } })).status).toBe(422);
-    expect((await req().post(`${API}/export/svg`).send({ inputs: DEFAULT_INPUTS, revision: -1 })).status).toBe(400);
+    expect((await req().post(`${API}/export/svg`).send({ inputs: DEFAULT_INPUTS, version: -1 })).status).toBe(400);
   });
 
-  it('exports a saved design with its revision and updated date in the title block', async () => {
+  it('exports a saved design with its version and updated date in the title block', async () => {
     const { token } = await signUp();
     const created = (await newDesign(token, { name: 'Saved one' })).body.design;
     const r = await req().get(`${API}/designs/${created.id}/export/svg`).set(auth(token)).buffer(true).parse(binary);
     expect(r.status).toBe(200);
-    expect(r.headers['content-disposition']).toContain('Saved-one-rev1.svg');
+    expect(r.headers['content-disposition']).toContain('Saved-one-v1.svg');
     expect((r.body as Buffer).toString('utf8')).toContain(created.updatedAt.slice(0, 10));
     expect((await req().get(`${API}/designs/${created.id}/export/bmp`).set(auth(token))).status).toBe(400);
   });

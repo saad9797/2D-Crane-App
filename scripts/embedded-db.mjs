@@ -16,6 +16,8 @@ const pg = new EmbeddedPostgres({
   password: 'crane',
   port: 5433,
   persistent: true,
+  // UTF8 regardless of the OS locale (Windows would pick WIN1252 and reject characters such as δ or ⁴)
+  initdbFlags: ['--encoding=UTF8', '--locale=C'],
   onLog: () => {},
   onError: (e) => console.error(String(e)),
 });

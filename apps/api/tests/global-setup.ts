@@ -25,7 +25,7 @@ const freePort = (): Promise<number> =>
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
   const dir = mkdtempSync(join(tmpdir(), 'crane-test-pg-'));
   const port = await freePort();
-  const pg = new EmbeddedPostgres({ databaseDir: dir, user: 'crane', password: 'crane', port, persistent: false, onLog: () => {}, onError: () => {} });
+  const pg = new EmbeddedPostgres({ databaseDir: dir, user: 'crane', password: 'crane', port, persistent: false, initdbFlags: ['--encoding=UTF8', '--locale=C'], onLog: () => {}, onError: () => {} });
   await pg.initialise();
   await pg.start();
   const stop = async (): Promise<void> => {

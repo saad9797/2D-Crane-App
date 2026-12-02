@@ -23,7 +23,7 @@ export const sceneFor = ({ model, name, revision, date }: SheetRequest): Scene =
 
 export async function renderExport(format: ExportFormat, req: SheetRequest): Promise<{ contentType: string; body: Buffer | string; filename: string }> {
   const scene = sceneFor(req);
-  const base = `${slug(req.name)}-rev${req.revision}`;
+  const base = `${slug(req.name)}-v${req.revision}`;
   switch (format) {
     case 'svg':
       return { contentType: 'image/svg+xml; charset=utf-8', body: sceneToSvg(scene, { standalone: true }), filename: `${base}.svg` };

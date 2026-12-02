@@ -12,7 +12,7 @@ export interface Baseline {
   doc: Doc;
   /** null until the design has been saved once. */
   id: string | null;
-  revision: number | null;
+  version: number | null;
   updatedAt: string | null;
 }
 
@@ -25,7 +25,7 @@ export function newDoc(presetId?: string | null): Doc {
 
 export const docFromDesign = (d: Design): Doc => ({ name: d.name, notes: d.notes, inputs: d.inputs });
 
-export const baselineFromDesign = (d: Design): Baseline => ({ doc: docFromDesign(d), id: d.id, revision: d.revision, updatedAt: d.updatedAt });
+export const baselineFromDesign = (d: Design): Baseline => ({ doc: docFromDesign(d), id: d.id, version: d.version, updatedAt: d.updatedAt });
 
 const numEq = (a: number, b: number): boolean => a === b || (Number.isNaN(a) && Number.isNaN(b));
 

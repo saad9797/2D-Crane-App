@@ -1,5 +1,5 @@
 import type { PartId } from './model';
-import { textWidth, type Box, type Prim } from './scene';
+import { boxesOverlap, textBox, textWidth, type Box, type Prim, type TextPrim } from './scene';
 
 /**
  * Dimension placement: stacks dimension lines in lanes outside a view and keeps labels apart.
@@ -113,8 +113,10 @@ function arrow(tipX: number, tipY: number, dx: number, dy: number, r: Placed): P
   };
 }
 
-export function layoutDimensions(reqs: DimReq[], bounds: Box): Prim[] {
+/** `avoid`: boxes of text already on the view; dimension labels are moved (to the other side of their arrow) rather than collide with them. */
+export function layoutDimensions(reqs: DimReq[], bounds: Box, avoid: Box[] = []): Prim[] {
   const out: Prim[] = [];
+  const pending: TextPrim[][] = [];
   const bySide = new Map<Side, Placed[]>();
   for (const r of reqs) {
     const p = place(r);
@@ -165,19 +167,26 @@ export function layoutDimensions(reqs: DimReq[], bounds: Box): Prim[] {
         out.push(arrow(pos, r.lo, 0, -dirLo, r), arrow(pos, r.hi, 0, dirLo, r));
       }
 
-      // text
+      // text: the default position first, then the other side of the arrows (picked after all dimensions are placed)
+      const base = { text: r.label, size: DIM_TEXT, italic: r.est, est: r.est, style: 'dim', ...common } as const;
       if (horizontal) {
-        out.push({
-          t: 'text', x: r.inside ? (r.lo + r.hi) / 2 : r.hi + ARROW_LEN + 2, y: pos - 1, text: r.label, size: DIM_TEXT,
-          anchor: r.inside ? 'middle' : 'start', italic: r.est, est: r.est, style: 'dim', ...common,
-        });
+        pending.push([
+          { t: 'text', x: r.inside ? (r.lo + r.hi) / 2 : r.hi + ARROW_LEN + 2, y: pos - 1, anchor: r.inside ? 'middle' : 'start', ...base },
+          { t: 'text', x: r.lo - ARROW_LEN - 2, y: pos - 1, anchor: 'end', ...base },
+        ]);
       } else {
-        out.push({
-          t: 'text', x: pos - 1, y: r.inside ? (r.lo + r.hi) / 2 : r.hi + ARROW_LEN + 2, text: r.label, size: DIM_TEXT,
-          anchor: r.inside ? 'middle' : 'end', rot: 90, italic: r.est, est: r.est, style: 'dim', ...common,
-        });
+        pending.push([
+          { t: 'text', x: pos - 1, y: r.inside ? (r.lo + r.hi) / 2 : r.hi + ARROW_LEN + 2, anchor: r.inside ? 'middle' : 'end', rot: 90, ...base },
+          { t: 'text', x: pos - 1, y: r.lo - ARROW_LEN - 2, anchor: 'start', rot: 90, ...base },
+        ]);
       }
     });
+  }
+  const taken = [...avoid];
+  for (const variants of pending) {
+    const pick = variants.find((v) => taken.every((t) => !boxesOverlap(textBox(v), t, -0.2))) ?? variants[0]!;
+    taken.push(textBox(pick));
+    out.push(pick);
   }
   return out;
 }

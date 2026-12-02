@@ -1,6 +1,6 @@
 import { layoutDimensions, type DimReq } from './dimensions';
 import type { CraneModel, PartId } from './model';
-import { primBox, unionBox, type Box, type Fill, type LineStyle, type Prim } from './scene';
+import { primBox, textBox, unionBox, type Box, type Fill, type LineStyle, type Prim, type TextPrim } from './scene';
 
 /**
  * The three orthographic views, drawn in local paper millimetres (origin arbitrary, y down).
@@ -14,23 +14,13 @@ export interface ViewResult {
 }
 
 const LAYER: Record<LineStyle, string> = {
-  visible: 'OUTLINE',
-  thin: 'THIN',
-  hidden: 'HIDDEN',
-  centre: 'CENTRE',
-  ghost: 'GHOST',
-  dim: 'DIM',
-  dimEst: 'DIM_EST',
-  border: 'BORDER',
+  visible: 'OUTLINE', thin: 'THIN', hidden: 'HIDDEN', centre: 'CENTRE', ghost: 'GHOST', dim: 'DIM', dimEst: 'DIM_EST', border: 'BORDER',
 };
 
 class ViewBuilder {
   readonly prims: Prim[] = [];
   /** @param up true for elevations (model v = z points up the page), false for the plan. */
-  constructor(
-    readonly scale: number,
-    private readonly up: boolean,
-  ) {}
+  constructor(readonly scale: number, private readonly up: boolean) {}
 
   X(u: number): number {
     return u / this.scale;
@@ -59,6 +49,38 @@ class ViewBuilder {
     this.prims.push({ t: 'poly', pts: pts.map(([u, v]) => [this.X(u), this.Y(v)] as [number, number]), closed: false, fill: 'none', style, layer: LAYER[style], ...(part ? { part } : {}) });
   }
 
+  /** Filled arrowhead (paper mm) with its tip at model point (u, v) pointing along paper direction (dx, dy). */
+  arrow(u: number, v: number, dx: number, dy: number, part?: PartId): void {
+    const tx = this.X(u);
+    const ty = this.Y(v);
+    const bx = tx - dx * 3;
+    const by = ty - dy * 3;
+    this.prims.push({ t: 'poly', pts: [[tx, ty], [bx - dy * 0.9, by + dx * 0.9], [bx + dy * 0.9, by - dx * 0.9]], closed: true, fill: 'solid', style: 'dim', layer: 'DIM', ...(part ? { part } : {}) });
+  }
+
+  /** Text anchored at a model point; size in paper mm. */
+  text(u: number, v: number, s: string, size: number, o: Partial<TextPrim> = {}): void {
+    this.prims.push({ t: 'text', x: this.X(u), y: this.Y(v), text: s, size, anchor: 'middle', style: 'dim', layer: 'TEXT', ...o });
+  }
+
+  /** 45° hatch inside a model-space rectangle, spacing in paper mm (sectioned building walls). */
+  hatchRect(u1: number, v1: number, u2: number, v2: number, part?: PartId): void {
+    const x1 = this.X(Math.min(u1, u2));
+    const x2 = this.X(Math.max(u1, u2));
+    const ya = this.Y(v1);
+    const yb = this.Y(v2);
+    const y1 = Math.min(ya, yb);
+    const y2 = Math.max(ya, yb);
+    const w = x2 - x1;
+    const h = y2 - y1;
+    for (let k = -h; k < w; k += 2.2) {
+      const t0 = Math.max(0, -k);
+      const t1 = Math.min(h, w - k);
+      if (t1 - t0 < 0.4) continue;
+      this.prims.push({ t: 'line', x1: x1 + k + t0, y1: y2 - t0, x2: x1 + k + t1, y2: y2 - t1, style: 'thin', layer: 'THIN', ...(part ? { part } : {}) });
+    }
+  }
+
   box(): Box {
     return unionBox(this.prims.map(primBox));
   }
@@ -78,15 +100,15 @@ function hook(b: ViewBuilder, u: number, v: number, r: number, block: boolean, s
 const hookRadius = (m: CraneModel): number => Math.min(450, 60 + 8 * m.capacityT);
 const wheelWidth = (m: CraneModel): number => Math.round(0.45 * m.wheelDia);
 const beamDepth = (m: CraneModel): number => Math.max(400, Math.round(1.6 * m.wheelDia));
+const WALL_T = 300;
 
 function finish(b: ViewBuilder, dims: DimReq[], title: string, scaleLabel: string): ViewResult {
   const geo = b.box();
-  const prims = [...b.prims, ...layoutDimensions(dims, geo)];
+  const avoid = b.prims.filter((p): p is TextPrim => p.t === 'text').map(textBox);
+  const prims = [...b.prims, ...layoutDimensions(dims, geo, avoid)];
   const all = unionBox(prims.map(primBox));
   const cx = (geo.x1 + geo.x2) / 2;
-  prims.push({
-    t: 'text', x: cx, y: all.y2 + 6, text: `${title}   ${scaleLabel}`, size: 3.5, anchor: 'middle', bold: true, style: 'dim', layer: 'TEXT',
-  });
+  prims.push({ t: 'text', x: cx, y: all.y2 + 6, text: `${title}   ${scaleLabel}`, size: 3.5, anchor: 'middle', bold: true, style: 'dim', layer: 'TEXT' });
   return { prims, box: unionBox(prims.map(primBox)) };
 }
 
@@ -96,7 +118,6 @@ export function buildFront(m: CraneModel, scale: number): ViewResult {
   const e = m.endOverhang;
   const rh = m.rail.height;
   const hw = m.rail.headWidth;
-  const single = m.type === 'single-girder';
   const zb = m.girderBottomZ;
   const zt = m.girderTopZ;
   const beamBot = -rh - beamDepth(m);
@@ -104,52 +125,72 @@ export function buildFront(m: CraneModel, scale: number): ViewResult {
   const ecTop = Math.round(1.15 * m.wheelDia);
   const r = hookRadius(m);
   const xt = m.trolleyX;
-  const a = m.hookApproach;
-
-  // floor with hatch ticks
+  const aL = m.hookApproachL;
+  const aR = m.hookApproachR;
+  const wc = m.wallClearance;
   const fl = m.floorZ;
-  b.line(-e - 1500, fl, S + e + 1500, fl, 'visible', 'floor');
-  const tick = 2 * scale;
-  for (let u = -e - 1500; u < S + e + 1500; u += 2.5 * scale) b.line(u, fl, u - tick, fl - tick, 'thin', 'floor');
+  const wallTop = m.headroom + 800;
+  const hl = m.hoistLengthX;
 
-  // runway supports, beams and rails at both ends
+  // building: hatched walls, floor line with ticks, runway brackets
+  b.hatchRect(-wc - WALL_T, fl, -wc, wallTop, 'building');
+  b.hatchRect(S + wc, fl, S + wc + WALL_T, wallTop, 'building');
+  b.rect(-wc - WALL_T, fl, -wc, wallTop, 'thin', 'none', 'building');
+  b.rect(S + wc, fl, S + wc + WALL_T, wallTop, 'thin', 'none', 'building');
+  const fl0 = -wc - WALL_T - 700;
+  const fl1 = S + wc + WALL_T + 700;
+  b.line(fl0, fl, fl1, fl, 'visible', 'floor');
+  const tick = 2 * scale;
+  for (let u = fl0; u < fl1; u += 2.5 * scale) b.line(u, fl, u - tick, fl - tick, 'thin', 'floor');
+  b.text(S - 2500, fl + 1.2 * scale, 'Floor ±0', 2.8, { anchor: 'end', part: 'floor' });
+
+  // runway beams, brackets and rails at both ends
   for (const x of [0, S]) {
-    b.rect(x - 200, beamBot, x + 200, fl, 'ghost', 'none', 'rail');
+    const wallFace = x === 0 ? -wc : S + wc;
+    b.rect(Math.min(wallFace, x), beamBot - 300, Math.max(wallFace, x), beamBot, 'thin', 'none', 'building');
     b.rect(x - e, beamBot, x + e, -rh, 'visible', 'paper', 'rail');
     b.rect(x - hw / 2, -rh, x + hw / 2, 0, 'visible', 'light', 'rail');
   }
 
   // girder first, then end carriages over its ends
   b.rect(-e, zb, S + e, zt, 'visible', 'paper', 'girder');
+  b.text(S * 0.3, (zb + zt) / 2 - 150, `${m.capacityT}t`, 3.5, { part: 'girder', bold: true });
   for (const x of [0, S]) {
     b.rect(x - e, ecBot, x + e, ecTop, 'visible', 'paper', 'end-carriage');
     b.rect(x - wheelWidth(m) / 2, 0, x + wheelWidth(m) / 2, m.wheelDia, 'hidden', 'none', 'wheel');
   }
 
-  // hoist / crab, rope and hooks
-  const hl = m.hoistLengthX;
-  if (single) {
-    b.rect(xt - hl / 2, zb - m.hoistBodyHeight, xt + hl / 2, zb, 'visible', 'light', 'hoist');
-    b.rect(xt - 0.3 * hl, zb - m.hoistBodyHeight + 60, xt + 0.3 * hl, zb - 60, 'thin', 'none', 'hoist');
-    const blockTop = m.hookHighZ + 2.05 * r;
-    if (zb - m.hoistBodyHeight > blockTop) b.line(xt, zb - m.hoistBodyHeight, xt, blockTop, 'thin', 'hook');
-    hook(b, xt, m.hookHighZ, r, true, 'visible');
-  } else {
-    b.rect(xt - hl / 2, zt, xt + hl / 2, zt + 0.35 * m.crabHeight, 'visible', 'light', 'hoist');
-    b.rect(xt - 0.35 * hl, zt + 0.35 * m.crabHeight, xt + 0.35 * hl, zt + m.crabHeight, 'visible', 'light', 'hoist');
-    b.line(xt, zb, xt, m.hookHighZ + r, 'thin', 'hook');
-    hook(b, xt, m.hookHighZ, r, false, 'visible');
-  }
-  // hook at its lowest position on the rope
+  // underhung hoist, rope and hooks (highest and lowest position)
+  b.rect(xt - hl / 2, zb - m.hoistBodyHeight, xt + hl / 2, zb, 'visible', 'light', 'hoist');
+  b.rect(xt - 0.3 * hl, zb - m.hoistBodyHeight + 60, xt + 0.3 * hl, zb - 60, 'thin', 'none', 'hoist');
+  const blockTop = m.hookHighZ + 2.05 * r;
+  if (zb - m.hoistBodyHeight > blockTop) b.line(xt, zb - m.hoistBodyHeight, xt, blockTop, 'thin', 'hook');
+  hook(b, xt, m.hookHighZ, r, true, 'visible');
   b.line(xt, m.hookHighZ - r, xt, m.hookLowZ + 2.05 * r, 'thin', 'hook');
   hook(b, xt, m.hookLowZ + r, r, true, 'visible');
 
+  // pendant on a cable near the left end
+  const px = Math.max(1800, aL + 700);
+  const pz = fl + m.pendantHeight;
+  b.line(px, zb - 60, px, pz + 280, 'thin', 'pendant');
+  b.rect(px - 90, pz, px + 90, pz + 280, 'visible', 'light', 'pendant');
+
   // hook approach limits (ghost hooks) and rail centre lines
-  for (const x of [a, S - a]) {
+  for (const x of [aL, S - aR]) {
     b.circle(x, m.hookHighZ, r, 'ghost', 'none', 'hook');
     b.line(x, m.hookHighZ - r, x, fl - 400, 'centre', 'hook');
   }
   for (const x of [0, S]) b.line(x, zt + 300, x, fl - 400, 'centre', 'rail');
+
+  // section A-A cutting plane near the left end carriage (the end view looks toward the left)
+  const cx = Math.max(2600, aL + 1700);
+  b.line(cx, zt + 500, cx, zb - 500, 'centre', 'crane');
+  b.arrow(cx - 500, zt + 500, -1, 0, 'crane');
+  b.line(cx, zt + 500, cx - 500, zt + 500, 'visible', 'crane');
+  b.arrow(cx - 500, zb - 500, -1, 0, 'crane');
+  b.line(cx, zb - 500, cx - 500, zb - 500, 'visible', 'crane');
+  b.text(cx, zt + 500 + 2.2 * scale, 'A', 3.5, { bold: true });
+  b.text(cx, zb - 500 - 1.2 * scale, 'A', 3.5, { bold: true });
 
   // dimensions
   const X = (u: number): number => b.X(u);
@@ -159,27 +200,30 @@ export function buildFront(m: CraneModel, scale: number): ViewResult {
   dims.push(
     { key: 'span', axis: 'h', a: X(0), b: X(S), from1: topFrom, from2: topFrom, side: 'top', value: S, est: false, part: 'crane' },
     { key: 'overallLength', axis: 'h', a: X(-e), b: X(S + e), from1: topFrom, from2: topFrom, side: 'top', value: m.overallLength, est: isEst(m, 'overallLength'), part: 'end-carriage' },
+    { key: 'buildingWidth', axis: 'h', a: X(-wc), b: X(S + wc), from1: topFrom, from2: topFrom, side: 'top', value: m.buildingWidth, est: isEst(m, 'buildingWidth'), part: 'building' },
+    { key: 'wallClearance', axis: 'h', a: X(-wc), b: X(0), from1: topFrom, from2: topFrom, side: 'top', value: wc, est: false, part: 'building', prefix: 'Min.' },
+    { key: 'wallClearance', axis: 'h', a: X(S), b: X(S + wc), from1: topFrom, from2: topFrom, side: 'top', value: wc, est: false, part: 'building', prefix: 'Min.' },
   );
   const xr = X(S + e);
-  const headFrom = single ? xr : X(xt + 0.35 * hl);
+  const fHook = X(xt + r);
   dims.push(
     { key: 'girderDepth', axis: 'v', a: Y(zt), b: Y(zb), from1: xr, from2: xr, side: 'right', value: m.girderDepth, est: isEst(m, 'girderDepth'), part: 'girder' },
-    { key: 'headroom', axis: 'v', a: Y(m.headroom), b: Y(0), from1: headFrom, from2: X(S + hw / 2), side: 'right', value: m.headroom, est: isEst(m, 'headroom'), part: 'crane' },
-    { key: 'hookOffset', axis: 'v', a: Y(0), b: Y(m.hookHighZ), from1: X(S + hw / 2), from2: X(xt + r), side: 'right', value: -m.hookHighZ, est: isEst(m, 'hookOffset'), part: 'hook' },
-    { key: 'liftHeight', axis: 'v', a: Y(m.hookHighZ), b: Y(fl), from1: X(xt + r), from2: xr, side: 'right', value: m.liftMm, est: false, part: 'hook' },
-    { key: 'minRailHeight', axis: 'v', a: Y(0), b: Y(fl), from1: X(S + hw / 2), from2: xr, side: 'right', value: m.minRailHeightAboveFloor, est: isEst(m, 'minRailHeight'), part: 'floor' },
+    { key: 'headroom', axis: 'v', a: Y(m.headroom), b: Y(0), from1: xr, from2: X(S + hw / 2), side: 'right', value: m.headroom, est: isEst(m, 'headroom'), part: 'crane' },
+    { key: 'hookOffset', axis: 'v', a: Y(0), b: Y(m.hookHighZ), from1: X(S + hw / 2), from2: fHook, side: 'right', value: -m.hookHighZ, est: isEst(m, 'hookOffset'), part: 'hook' },
+    { key: 'liftHeight', axis: 'v', a: Y(m.hookHighZ), b: Y(m.hookLowZ), from1: fHook, from2: fHook, side: 'right', value: m.liftMm, est: false, part: 'hook' },
+    { key: 'railHeight', axis: 'v', a: Y(0), b: Y(fl), from1: X(S + hw / 2), from2: xr, side: 'right', value: m.railHeightAboveFloor, est: isEst(m, 'railHeight'), part: 'floor' },
+    { key: 'pendantHeight', axis: 'v', a: Y(pz), b: Y(fl), from1: X(px - 90), from2: X(px - 90), side: 'left', value: m.pendantHeight, est: false, part: 'pendant' },
   );
   const fy = Y(fl);
   dims.push(
-    { key: 'hookApproach', axis: 'h', a: X(0), b: X(a), from1: fy, from2: fy, side: 'bottom', value: a, est: isEst(m, 'hookApproach'), part: 'hook' },
-    { key: 'hookApproach', axis: 'h', a: X(S - a), b: X(S), from1: fy, from2: fy, side: 'bottom', value: a, est: isEst(m, 'hookApproach'), part: 'hook' },
+    { key: 'hookApproachL', axis: 'h', a: X(0), b: X(aL), from1: fy, from2: fy, side: 'bottom', value: aL, est: isEst(m, 'hookApproachL'), part: 'hook', prefix: 'Min.' },
+    { key: 'hookApproachR', axis: 'h', a: X(S - aR), b: X(S), from1: fy, from2: fy, side: 'bottom', value: aR, est: isEst(m, 'hookApproachR'), part: 'hook', prefix: 'Min.' },
   );
   return finish(b, dims, 'FRONT ELEVATION', `1:${scale}`);
 }
 
 export function buildEnd(m: CraneModel, scale: number): ViewResult {
   const b = new ViewBuilder(scale, true);
-  const single = m.type === 'single-girder';
   const B = m.overallWidth;
   const W = m.wheelbase;
   const D = m.wheelDia;
@@ -188,10 +232,9 @@ export function buildEnd(m: CraneModel, scale: number): ViewResult {
   const zt = m.girderTopZ;
   const r = hookRadius(m);
   const bw = m.girderWidth;
-  const K = m.girderSpacing;
   const strip = B / 2 + 600;
 
-  // runway rail and beam seen lengthwise
+  // runway rail and beam flange seen lengthwise
   b.rect(-strip, -rh - 120, strip, -rh, 'visible', 'paper', 'rail');
   b.rect(-strip, -rh, strip, 0, 'visible', 'light', 'rail');
 
@@ -203,42 +246,25 @@ export function buildEnd(m: CraneModel, scale: number): ViewResult {
     b.circle(y, D / 2, 0.12 * D, 'thin', 'none', 'wheel');
   }
 
-  // girder section(s)
-  const girderYs = single ? [0] : [-K / 2, K / 2];
-  for (const y of girderYs) b.rect(y - bw / 2, zb, y + bw / 2, zt, 'visible', 'paper', 'girder');
-
-  // hoist / crab and hook
-  if (single) {
-    const hy = m.hoistWidthY / 2;
-    b.rect(-hy, zb - m.hoistBodyHeight, hy, zb, 'visible', 'light', 'hoist');
-    b.rect(-0.55 * hy, zb - m.hoistBodyHeight + 60, 0.55 * hy, zb - 60, 'thin', 'none', 'hoist');
-    const blockTop = m.hookHighZ + 2.05 * r;
-    if (zb - m.hoistBodyHeight > blockTop) b.line(0, zb - m.hoistBodyHeight, 0, blockTop, 'thin', 'hook');
-    hook(b, 0, m.hookHighZ, r, true, 'visible');
-  } else {
-    const half = (K + bw) / 2 + 150;
-    b.rect(-half, zt, half, zt + 0.35 * m.crabHeight, 'visible', 'light', 'hoist');
-    b.rect(-0.4 * K, zt + 0.35 * m.crabHeight, 0.4 * K, zt + m.crabHeight, 'visible', 'light', 'hoist');
-    b.line(-0.5 * r, zt, -0.5 * r, m.hookHighZ + r, 'thin', 'hook');
-    b.line(0.5 * r, zt, 0.5 * r, m.hookHighZ + r, 'thin', 'hook');
-    hook(b, 0, m.hookHighZ, r, false, 'visible');
-  }
-  b.line(0, Math.max(zt, m.headroom) + 300, 0, m.hookHighZ - 2 * r, 'centre', 'crane');
+  // girder section, underhung hoist and hook
+  b.rect(-bw / 2, zb, bw / 2, zt, 'visible', 'paper', 'girder');
+  const hy = m.hoistWidthY / 2;
+  b.rect(-hy, zb - m.hoistBodyHeight, hy, zb, 'visible', 'light', 'hoist');
+  b.rect(-0.55 * hy, zb - m.hoistBodyHeight + 60, 0.55 * hy, zb - 60, 'thin', 'none', 'hoist');
+  const blockTop = m.hookHighZ + 2.05 * r;
+  if (zb - m.hoistBodyHeight > blockTop) b.line(0, zb - m.hoistBodyHeight, 0, blockTop, 'thin', 'hook');
+  hook(b, 0, m.hookHighZ, r, true, 'visible');
+  b.line(0, zt + 300, 0, m.hookHighZ - 2 * r, 'centre', 'crane');
 
   // dimensions
   const X = (u: number): number => b.X(u);
   const Y = (v: number): number => b.Y(v);
-  const dims: DimReq[] = [];
   const y0 = Y(0);
-  dims.push(
+  const dims: DimReq[] = [
     { key: 'wheelbase', axis: 'h', a: X(-W / 2), b: X(W / 2), from1: y0, from2: y0, side: 'bottom', value: W, est: isEst(m, 'wheelbase'), part: 'end-carriage' },
     { key: 'overallWidth', axis: 'h', a: X(-B / 2), b: X(B / 2), from1: y0, from2: y0, side: 'bottom', value: B, est: isEst(m, 'overallWidth'), part: 'end-carriage' },
-  );
-  if (!single) {
-    const yb = Y(zb);
-    dims.push({ key: 'girderSpacing', axis: 'h', a: X(-K / 2), b: X(K / 2), from1: yb, from2: yb, side: 'bottom', value: K, est: isEst(m, 'girderSpacing'), part: 'girder' });
-  }
-  const gx = X(girderYs[girderYs.length - 1]! + bw / 2);
+  ];
+  const gx = X(bw / 2);
   dims.push({ key: 'girderDepth', axis: 'v', a: Y(zt), b: Y(zb), from1: gx, from2: gx, side: 'right', value: m.girderDepth, est: isEst(m, 'girderDepth'), part: 'girder' });
 
   // wheel diameter leader on the left wheel
@@ -252,15 +278,12 @@ export function buildEnd(m: CraneModel, scale: number): ViewResult {
   b.prims.push({ t: 'line', x1: lx, y1: ly, x2: ex, y2: ey, style: 'dim', layer: 'DIM', part: 'wheel', dimKey: 'wheelDia' });
   b.prims.push({ t: 'line', x1: ex, y1: ey, x2: ex - 3, y2: ey, style: 'dim', layer: 'DIM', part: 'wheel', dimKey: 'wheelDia' });
   const estD = isEst(m, 'wheelDia');
-  b.prims.push({
-    t: 'text', x: ex - 4, y: ey + 1, text: `Ø${D}${estD ? '*' : ''}`, size: 3, anchor: 'end', italic: estD, est: estD, style: 'dim', layer: 'TEXT', part: 'wheel', dimKey: 'wheelDia',
-  });
-  return finish(b, dims, 'VIEW FROM LEFT', `1:${scale}`);
+  b.prims.push({ t: 'text', x: ex - 4, y: ey + 1, text: `Ø${D}${estD ? '*' : ''}`, size: 3, anchor: 'end', italic: estD, est: estD, style: 'dim', layer: 'TEXT', part: 'wheel', dimKey: 'wheelDia' });
+  return finish(b, dims, 'SECTION A-A', `1:${scale}`);
 }
 
 export function buildPlan(m: CraneModel, scale: number): ViewResult {
   const b = new ViewBuilder(scale, false);
-  const single = m.type === 'single-girder';
   const S = m.spanMm;
   const e = m.endOverhang;
   const B = m.overallWidth;
@@ -268,7 +291,6 @@ export function buildPlan(m: CraneModel, scale: number): ViewResult {
   const D = m.wheelDia;
   const hw = m.rail.headWidth;
   const bw = m.girderWidth;
-  const K = m.girderSpacing;
   const xt = m.trolleyX;
   const run = B / 2 + 700;
 
@@ -280,16 +302,15 @@ export function buildPlan(m: CraneModel, scale: number): ViewResult {
     for (const y of [-run, run]) b.poly([[x - e - 100, y], [x - 60, y - 120], [x + 60, y + 120], [x + e + 100, y]], 'thin', 'rail');
   }
 
-  // girders, then end carriages over their ends
-  const girderYs = single ? [0] : [-K / 2, K / 2];
-  for (const y of girderYs) b.rect(-e, y - bw / 2, S + e, y + bw / 2, 'visible', 'paper', 'girder');
+  // girder, then end carriages over its ends
+  b.rect(-e, -bw / 2, S + e, bw / 2, 'visible', 'paper', 'girder');
+  const wheelYs = m.wheelsPerEnd === 2 ? [-W / 2, W / 2] : [-W / 2, -W / 2 + m.bogiePitch, W / 2 - m.bogiePitch, W / 2];
   for (const x of [0, S]) {
     b.rect(x - e, -B / 2, x + e, B / 2, 'visible', 'paper', 'end-carriage');
-    const ys = m.wheelsPerEnd === 2 ? [-W / 2, W / 2] : [-W / 2, -W / 2 + m.bogiePitch, W / 2 - m.bogiePitch, W / 2];
-    for (const y of ys) b.rect(x - wheelWidth(m) / 2, y - D / 2, x + wheelWidth(m) / 2, y + D / 2, 'thin', 'none', 'wheel');
+    for (const y of wheelYs) b.rect(x - wheelWidth(m) / 2, y - D / 2, x + wheelWidth(m) / 2, y + D / 2, 'thin', 'none', 'wheel');
   }
 
-  // trolley / crab and hook position
+  // trolley and hook position
   const hl = m.hoistLengthX;
   const hy = m.hoistWidthY / 2;
   b.rect(xt - hl / 2, -hy, xt + hl / 2, hy, 'visible', 'light', 'hoist');
@@ -301,17 +322,24 @@ export function buildPlan(m: CraneModel, scale: number): ViewResult {
   for (const x of [0, S]) b.line(x, -B / 2 - 400, x, B / 2 + 400, 'centre', 'rail');
   b.line(-e - 300, 0, S + e + 300, 0, 'centre', 'girder');
 
+  // maximum static wheel load callout on the right end carriage
+  const calloutV = -(run + 900);
+  const estLoad = isEst(m, 'wheelLoad');
+  b.line(S, -W / 2, S - 800, calloutV + 120, 'dim', 'wheel');
+  b.line(S - 800, calloutV + 120, S - 3200, calloutV + 120, 'dim', 'wheel');
+  b.text(S - 3300, calloutV + 120 - 0.8 * scale, 'MAX. STATIC WHEEL LOAD', 2.8, { anchor: 'end', part: 'wheel', dimKey: 'wheelLoad' });
+  b.text(S - 3300, calloutV + 120 + 3.4 * scale, `${m.wheelLoadKN.toFixed(1)} kN${estLoad ? '*' : ''}`, 2.8, { anchor: 'end', part: 'wheel', dimKey: 'wheelLoad', italic: estLoad, est: estLoad });
+
   // dimensions
   const X = (u: number): number => b.X(u);
   const Y = (v: number): number => b.Y(v);
   const xr = X(S + e);
   const xl = X(-e);
+  const yb = Y(B / 2);
   const dims: DimReq[] = [
     { key: 'overallWidth', axis: 'v', a: Y(-B / 2), b: Y(B / 2), from1: xr, from2: xr, side: 'right', value: B, est: isEst(m, 'overallWidth'), part: 'end-carriage' },
     { key: 'wheelbase', axis: 'v', a: Y(-W / 2), b: Y(W / 2), from1: xl, from2: xl, side: 'left', value: W, est: isEst(m, 'wheelbase'), part: 'end-carriage' },
+    { key: 'overallLength', axis: 'h', a: X(-e), b: X(S + e), from1: yb, from2: yb, side: 'bottom', value: m.overallLength, est: isEst(m, 'overallLength'), part: 'end-carriage' },
   ];
-  if (!single) {
-    dims.push({ key: 'girderSpacing', axis: 'v', a: Y(-K / 2), b: Y(K / 2), from1: xr, from2: xr, side: 'right', value: K, est: isEst(m, 'girderSpacing'), part: 'girder' });
-  }
   return finish(b, dims, 'PLAN', `1:${scale}`);
 }

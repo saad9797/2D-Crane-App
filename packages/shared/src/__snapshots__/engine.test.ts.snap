@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`snapshots of canonical designs > 'bay-20t' 1`] = `
+exports[`snapshots of canonical designs > 'heavy-20t' 1`] = `
 {
   "dims": [
     [
@@ -10,27 +10,22 @@ exports[`snapshots of canonical designs > 'bay-20t' 1`] = `
     ],
     [
       "overallLength",
-      18420,
+      18340,
       "estimate",
     ],
     [
       "overallWidth",
-      4260,
+      3175,
       "estimate",
     ],
     [
       "girderDepth",
-      1200,
+      1400,
       "estimate",
     ],
     [
       "girderWidth",
-      480,
-      "estimate",
-    ],
-    [
-      "girderSpacing",
-      1700,
+      560,
       "estimate",
     ],
     [
@@ -45,12 +40,12 @@ exports[`snapshots of canonical designs > 'bay-20t' 1`] = `
     ],
     [
       "wheelbase",
-      3600,
+      2600,
       "estimate",
     ],
     [
       "wheelDia",
-      400,
+      315,
       "estimate",
     ],
     [
@@ -60,7 +55,7 @@ exports[`snapshots of canonical designs > 'bay-20t' 1`] = `
     ],
     [
       "endOverhang",
-      210,
+      170,
       "estimate",
     ],
     [
@@ -70,17 +65,17 @@ exports[`snapshots of canonical designs > 'bay-20t' 1`] = `
     ],
     [
       "girderBottom",
-      255,
+      215,
       "estimate",
     ],
     [
       "headroom",
-      1575,
+      1185,
       "estimate",
     ],
     [
       "hookOffset",
-      555,
+      2385,
       "estimate",
     ],
     [
@@ -89,53 +84,140 @@ exports[`snapshots of canonical designs > 'bay-20t' 1`] = `
       "input",
     ],
     [
-      "minRailHeight",
-      9555,
+      "railHeight",
+      11385,
       "estimate",
     ],
     [
-      "hookApproach",
-      800,
+      "wallClearance",
+      235,
+      "input",
+    ],
+    [
+      "buildingWidth",
+      18470,
+      "estimate",
+    ],
+    [
+      "pendantHeight",
+      1000,
+      "input",
+    ],
+    [
+      "hookApproachL",
+      1450,
+      "estimate",
+    ],
+    [
+      "hookApproachR",
+      1450,
       "estimate",
     ],
     [
       "usableTravel",
-      16400,
+      15100,
       "estimate",
     ],
     [
-      "craneMass",
-      14.8,
+      "trolleyWeight",
+      2,
+      "estimate",
+    ],
+    [
+      "craneWeight",
+      9,
       "estimate",
     ],
     [
       "wheelLoad",
-      130,
+      121.4,
       "estimate",
     ],
   ],
-  "dxf": "df71fc57e3c322d9",
-  "prims": 282,
-  "scale": 125,
-  "svg": "d35874b608deba0f",
+  "dxf": "1907e215f0636342",
+  "prims": 489,
+  "scale": 150,
+  "svg": "59469e922acdbaa5",
+  "tech": [
+    [
+      "LOAD",
+      "20 t",
+    ],
+    [
+      "SPAN",
+      "18 m",
+    ],
+    [
+      "LIFTING HEIGHT",
+      "9 m",
+    ],
+    [
+      "HOISTING SPEED",
+      "4/0.7 m/min 2-SPEED",
+    ],
+    [
+      "TRAVERSING SPEED",
+      "0-20 m/min STEPLESS",
+    ],
+    [
+      "TRAVELLING SPEED",
+      "0-32 m/min STEPLESS",
+    ],
+    [
+      "WEIGHT OF TROLLEY",
+      "TBC",
+    ],
+    [
+      "WEIGHT OF CRANE",
+      "TBC",
+    ],
+    [
+      "POWER SUPPLY",
+      "380V/48V/50Hz",
+    ],
+    [
+      "CRANE GROUP",
+      "FEM A6",
+    ],
+    [
+      "HOIST GROUP",
+      "M6 (FEM 3m)",
+    ],
+    [
+      "BRIDGE TRAVEL GROUP",
+      "M5 (FEM 2m)",
+    ],
+    [
+      "SUPPLY POWER",
+      "TBC",
+    ],
+    [
+      "BRIDGE PAINT",
+      "E120 / RAL 1028",
+    ],
+    [
+      "MAX. STATIC WHEEL LOAD",
+      "121.4 kN*",
+    ],
+  ],
   "views": [
     [
       "front",
-      125,
+      150,
     ],
     [
       "plan",
-      125,
+      150,
     ],
     [
       "end",
-      50,
+      75,
     ],
   ],
 }
 `;
 
-exports[`snapshots of canonical designs > 'sample-10t' 1`] = `
+exports[`snapshots of canonical designs > 'reference-10t' 1`] = `
 {
   "dims": [
     [
@@ -195,8 +277,8 @@ exports[`snapshots of canonical designs > 'sample-10t' 1`] = `
     ],
     [
       "railHead",
-      45,
-      "estimate",
+      50,
+      "standard",
     ],
     [
       "girderBottom",
@@ -210,7 +292,7 @@ exports[`snapshots of canonical designs > 'sample-10t' 1`] = `
     ],
     [
       "hookOffset",
-      800,
+      421,
       "estimate",
     ],
     [
@@ -219,43 +301,130 @@ exports[`snapshots of canonical designs > 'sample-10t' 1`] = `
       "input",
     ],
     [
-      "minRailHeight",
-      8700,
+      "railHeight",
+      8321,
+      "input",
+    ],
+    [
+      "wallClearance",
+      235,
+      "input",
+    ],
+    [
+      "buildingWidth",
+      25470,
       "estimate",
     ],
     [
-      "hookApproach",
+      "pendantHeight",
+      1000,
+      "input",
+    ],
+    [
+      "hookApproachL",
+      920,
+      "input",
+    ],
+    [
+      "hookApproachR",
       1150,
-      "estimate",
+      "input",
     ],
     [
       "usableTravel",
-      22700,
+      22930,
       "estimate",
     ],
     [
-      "craneMass",
+      "trolleyWeight",
+      0.68,
+      "input",
+    ],
+    [
+      "craneWeight",
       8.9,
-      "estimate",
+      "input",
     ],
     [
       "wheelLoad",
-      68.6,
+      72.3,
       "estimate",
     ],
   ],
-  "dxf": "b96ee6b43812ac13",
-  "prims": 291,
-  "scale": 125,
-  "svg": "7295a59ef979eebd",
+  "dxf": "727984dfa8ec6783",
+  "prims": 488,
+  "scale": 150,
+  "svg": "4dcd68b61a671dca",
+  "tech": [
+    [
+      "LOAD",
+      "10 t",
+    ],
+    [
+      "SPAN",
+      "25 m",
+    ],
+    [
+      "LIFTING HEIGHT",
+      "7.9 m",
+    ],
+    [
+      "HOISTING SPEED",
+      "6/1 m/min 2-SPEED",
+    ],
+    [
+      "TRAVERSING SPEED",
+      "0-20 m/min STEPLESS",
+    ],
+    [
+      "TRAVELLING SPEED",
+      "0-32 m/min STEPLESS",
+    ],
+    [
+      "WEIGHT OF TROLLEY",
+      "0.68 t",
+    ],
+    [
+      "WEIGHT OF CRANE",
+      "8.9 t",
+    ],
+    [
+      "POWER SUPPLY",
+      "380V/48V/50Hz",
+    ],
+    [
+      "CRANE GROUP",
+      "FEM A5",
+    ],
+    [
+      "HOIST GROUP",
+      "M5 (FEM 2m)",
+    ],
+    [
+      "BRIDGE TRAVEL GROUP",
+      "M5 (FEM 2m)",
+    ],
+    [
+      "SUPPLY POWER",
+      "14.3 kW",
+    ],
+    [
+      "BRIDGE PAINT",
+      "E120 / RAL 1028",
+    ],
+    [
+      "MAX. STATIC WHEEL LOAD",
+      "72.3 kN*",
+    ],
+  ],
   "views": [
     [
       "front",
-      125,
+      150,
     ],
     [
       "plan",
-      125,
+      150,
     ],
     [
       "end",
@@ -265,136 +434,218 @@ exports[`snapshots of canonical designs > 'sample-10t' 1`] = `
 }
 `;
 
-exports[`snapshots of canonical designs > 'yard-50t' 1`] = `
+exports[`snapshots of canonical designs > 'workshop-5t' 1`] = `
 {
   "dims": [
     [
       "span",
-      30000,
+      15000,
       "input",
     ],
     [
       "overallLength",
-      30420,
+      15180,
       "estimate",
     ],
     [
       "overallWidth",
-      5460,
+      2570,
       "estimate",
     ],
     [
       "girderDepth",
-      2000,
+      950,
       "estimate",
     ],
     [
       "girderWidth",
-      800,
-      "estimate",
-    ],
-    [
-      "girderSpacing",
-      2450,
+      380,
       "estimate",
     ],
     [
       "deflectionLimit",
-      34,
+      17,
       "standard",
     ],
     [
       "camber",
-      30,
+      15,
       "estimate",
     ],
     [
       "wheelbase",
-      4800,
+      2150,
       "estimate",
     ],
     [
       "wheelDia",
-      400,
+      160,
       "estimate",
     ],
     [
       "wheelsPerEnd",
-      4,
+      2,
       "estimate",
     ],
     [
       "endOverhang",
-      210,
+      90,
       "estimate",
     ],
     [
       "railHead",
-      65,
+      50,
       "estimate",
     ],
     [
       "girderBottom",
-      255,
+      135,
       "estimate",
     ],
     [
       "headroom",
-      2795,
+      815,
       "estimate",
     ],
     [
       "hookOffset",
-      855,
+      1555,
       "estimate",
     ],
     [
       "liftHeight",
-      12000,
+      6300,
       "input",
     ],
     [
-      "minRailHeight",
-      12855,
+      "railHeight",
+      7855,
       "estimate",
     ],
     [
-      "hookApproach",
-      1100,
+      "wallClearance",
+      235,
+      "input",
+    ],
+    [
+      "buildingWidth",
+      15470,
+      "estimate",
+    ],
+    [
+      "pendantHeight",
+      1000,
+      "input",
+    ],
+    [
+      "hookApproachL",
+      1000,
+      "estimate",
+    ],
+    [
+      "hookApproachR",
+      1000,
       "estimate",
     ],
     [
       "usableTravel",
-      27800,
+      13000,
       "estimate",
     ],
     [
-      "craneMass",
-      38,
+      "trolleyWeight",
+      0.5,
+      "estimate",
+    ],
+    [
+      "craneWeight",
+      4.7,
       "estimate",
     ],
     [
       "wheelLoad",
-      164.8,
+      36.6,
       "estimate",
     ],
   ],
-  "dxf": "bdf47e61d231f736",
-  "prims": 311,
-  "scale": 150,
-  "svg": "b18749f8a99b34a2",
+  "dxf": "f31e9c9c11d75ec5",
+  "prims": 478,
+  "scale": 125,
+  "svg": "1e5ab44640a76c8e",
+  "tech": [
+    [
+      "LOAD",
+      "5 t",
+    ],
+    [
+      "SPAN",
+      "15 m",
+    ],
+    [
+      "LIFTING HEIGHT",
+      "6.3 m",
+    ],
+    [
+      "HOISTING SPEED",
+      "6/0.8 m/min 2-SPEED",
+    ],
+    [
+      "TRAVERSING SPEED",
+      "20 m/min",
+    ],
+    [
+      "TRAVELLING SPEED",
+      "40 m/min",
+    ],
+    [
+      "WEIGHT OF TROLLEY",
+      "TBC",
+    ],
+    [
+      "WEIGHT OF CRANE",
+      "TBC",
+    ],
+    [
+      "POWER SUPPLY",
+      "380V/48V/50Hz",
+    ],
+    [
+      "CRANE GROUP",
+      "FEM A4",
+    ],
+    [
+      "HOIST GROUP",
+      "M4 (FEM 1Am)",
+    ],
+    [
+      "BRIDGE TRAVEL GROUP",
+      "M4 (FEM 1Am)",
+    ],
+    [
+      "SUPPLY POWER",
+      "TBC",
+    ],
+    [
+      "BRIDGE PAINT",
+      "E120 / RAL 1028",
+    ],
+    [
+      "MAX. STATIC WHEEL LOAD",
+      "36.6 kN*",
+    ],
+  ],
   "views": [
     [
       "front",
-      150,
+      125,
     ],
     [
       "plan",
-      150,
+      125,
     ],
     [
       "end",
-      75,
+      50,
     ],
   ],
 }

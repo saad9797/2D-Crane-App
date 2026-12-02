@@ -2,8 +2,11 @@ import ArrowBack from '@mui/icons-material/ArrowBack';
 import ContentCopy from '@mui/icons-material/ContentCopy';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import FileDownload from '@mui/icons-material/FileDownload';
+import History from '@mui/icons-material/History';
 import MoreVert from '@mui/icons-material/MoreVert';
+import Redo from '@mui/icons-material/Redo';
 import Save from '@mui/icons-material/Save';
+import Undo from '@mui/icons-material/Undo';
 import {
   Alert,
   Badge,
@@ -26,38 +29,42 @@ import {
   Tab,
   Tabs,
   TextField,
+  Tooltip,
   useMediaQuery,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import { analyze, buildScene, hasErrors, sceneToSvg, type CraneInputs, type Issue } from '@crane/shared';
+import { analyze, buildScene, evaluateDesign, hasErrors, sceneToSvg, technicalRows, type CraneInputs, type Issue, type ParseOutcome } from '@crane/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useBlocker, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, ApiProblem, type Design, type ExportFormat } from '../api/client';
 import { AssumptionsPanel } from '../components/AssumptionsPanel';
 import { CalcPanel } from '../components/CalcPanel';
+import { ChecksPanel } from '../components/ChecksPanel';
+import { DescribeCrane } from '../components/DescribeCrane';
 import { DrawingViewer } from '../components/DrawingViewer';
-import { InputsPanel, type Patch } from '../components/InputsPanel';
+import { InputsPanel, type FieldChip, type Patch } from '../components/InputsPanel';
 import { IssueSummary } from '../components/IssueSummary';
 import { useNotify } from '../components/Notify';
-import {
-  baselineFromDesign,
-  clearDraft,
-  loadDraft,
-  newDoc,
-  NEW_NAME,
-  sameDoc,
-  saveDraft,
-  type Baseline,
-  type Doc,
-} from '../editor/useEditorDoc';
+import { TechnicalPanel } from '../components/TechnicalPanel';
+import { VersionsDialog } from '../components/VersionsDialog';
+import { baselineFromDesign, clearDraft, loadDraft, newDoc, NEW_NAME, sameDoc, saveDraft, type Baseline, type Doc } from '../editor/useEditorDoc';
+import { useHistory } from '../editor/useHistory';
 import { downloadBlob, fileSlug, svgToPngBlob } from '../lib/export';
 import { formatDate, useDebounced } from '../lib/hooks';
 
-type TabId = 'inputs' | 'drawing' | 'dims' | 'assumptions';
+type TabId = 'inputs' | 'drawing' | 'checks' | 'dims' | 'data';
+type Chips = Partial<Record<keyof CraneInputs, FieldChip>>;
 
 const stripPrefix = (path: string): string => path.replace(/^inputs\./, '');
 const today = (): string => new Date().toISOString().slice(0, 10);
+
+/** Dimension (drawing) key -> the input that drives it, and back. Only inputs that are drawn as dimensions are linked. */
+const DIM_TO_FIELD: Record<string, string> = {
+  span: 'spanM', liftHeight: 'liftHeightM', wallClearance: 'wallClearanceMm', hookApproachL: 'hookApproachLeftMm', hookApproachR: 'hookApproachRightMm',
+  railHeight: 'railHeightAboveFloorMm', pendantHeight: 'pendantHeightMm', trolleyWeight: 'trolleyWeightT', craneWeight: 'craneWeightT',
+};
+const FIELD_TO_DIM: Record<string, string> = Object.fromEntries(Object.entries(DIM_TO_FIELD).map(([d, f]) => [f, d]));
 
 /** Fetches the design (or builds a blank one) and hands a stable baseline to the editor. */
 export function EditorPage() {
@@ -72,7 +79,7 @@ export function EditorPage() {
     enabled: !!id,
     gcTime: 0,
     staleTime: Infinity,
-    ...(stateDesign && stateDesign.id === id ? { initialData: { design: stateDesign, issues: [] as Issue[] } } : {}),
+    ...(stateDesign && stateDesign.id === id ? { initialData: { design: stateDesign, issues: [] as Issue[], checks: [] } } : {}),
   });
 
   if (id && q.isPending) {
@@ -87,10 +94,7 @@ export function EditorPage() {
     const e = q.error;
     return (
       <Box sx={{ p: 3, maxWidth: 560 }}>
-        <Alert
-          severity="error"
-          action={e instanceof ApiProblem && e.status >= 500 || (e instanceof ApiProblem && e.status === 0) ? <Button color="inherit" onClick={() => void q.refetch()}>Retry</Button> : undefined}
-        >
+        <Alert severity="error" action={(e instanceof ApiProblem && e.status >= 500) || (e instanceof ApiProblem && e.status === 0) ? <Button color="inherit" onClick={() => void q.refetch()}>Retry</Button> : undefined}>
           {e instanceof ApiProblem ? (e.status === 404 ? 'That design does not exist (it may have been deleted).' : e.status === 403 ? 'That design belongs to another account.' : e.message) : 'Could not load the design.'}
         </Alert>
         <Button component={RouterLink} to="/" startIcon={<ArrowBack />} sx={{ mt: 2 }}>
@@ -100,7 +104,7 @@ export function EditorPage() {
     );
   }
 
-  const baseline: Baseline = q.data ? baselineFromDesign(q.data.design) : { doc: newDoc(search.get('preset')), id: null, revision: null, updatedAt: null };
+  const baseline: Baseline = q.data ? baselineFromDesign(q.data.design) : { doc: newDoc(search.get('preset')), id: null, version: null, updatedAt: null };
   return <Editor key={id ?? 'new'} initial={baseline} />;
 }
 
@@ -120,30 +124,49 @@ function Editor({ initial }: { initial: Baseline }) {
   const [serverIssues, setServerIssues] = useState<Issue[]>([]);
   const [tab, setTab] = useState<TabId>('inputs');
   const [hovered, setHovered] = useState<string | null>(null);
+  const [hoverField, setHoverField] = useState<string | null>(null);
+  const [chips, setChips] = useState<Chips>({});
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [conflict, setConflict] = useState<Design | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const [exportAnchor, setExportAnchor] = useState<HTMLElement | null>(null);
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
-  const [leftW, setLeftW] = useState(420);
+  const [leftW, setLeftW] = useState(430);
 
   const dirty = !sameDoc(doc, base.doc);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
 
+  // ---- undo / redo ----
+  const history = useHistory(doc, setDoc, `${base.id}:${base.version}`);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        history.undo();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        history.redo();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [history]);
+
   // ---- unsaved-changes protection ----
   const blocker = useBlocker(() => dirtyRef.current);
   useEffect(() => {
     if (!dirty) return;
-    const handler = (e: BeforeUnloadEvent): void => {
-      e.preventDefault();
-    };
+    const handler = (e: BeforeUnloadEvent): void => e.preventDefault();
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
   }, [dirty]);
-
-  // keep a session draft so an expired login or accidental reload does not lose work
   useEffect(() => {
     if (dirty) saveDraft(base.id, doc);
     else clearDraft(base.id);
@@ -160,15 +183,16 @@ function Editor({ initial }: { initial: Baseline }) {
   const warningCount = issues.filter((i) => i.severity === 'warning').length;
   const nameError = doc.name.trim().length === 0 ? 'Give the design a name.' : doc.name.length > 120 ? 'Keep the name under 120 characters.' : null;
 
-  const shownRevision = base.revision === null ? 1 : dirty ? base.revision + 1 : base.revision;
-  const debouncedDoc = useDebounced({ inputs: doc.inputs, name: doc.name }, 120);
+  const shownVersion = base.version === null ? 1 : dirty ? base.version + 1 : base.version;
+  const live = useMemo(() => ({ inputs: doc.inputs, name: doc.name }), [doc.inputs, doc.name]);
+  const debouncedDoc = useDebounced(live, 120);
   const preview = useMemo(() => {
     const a = analyze(debouncedDoc.inputs);
     if (!a.ok || !a.model) return null;
     const name = debouncedDoc.name.trim() || NEW_NAME;
-    const scene = buildScene(a.model, { name, revision: shownRevision, date: today() });
-    return { svg: sceneToSvg(scene), dims: a.model.dims, assumptions: a.model.assumptions };
-  }, [debouncedDoc, shownRevision]);
+    const scene = buildScene(a.model, { name, revision: shownVersion, date: today() });
+    return { svg: sceneToSvg(scene), dims: a.model.dims, assumptions: a.model.assumptions, checks: evaluateDesign(a.model), rows: technicalRows(a.model) };
+  }, [debouncedDoc, shownVersion]);
   const [lastGood, setLastGood] = useState(preview);
   useEffect(() => {
     if (preview) setLastGood(preview);
@@ -179,8 +203,26 @@ function Editor({ initial }: { initial: Baseline }) {
   // ---- editing ----
   const patch = useCallback((p: Patch) => {
     setServerIssues([]);
+    setChips((c) => {
+      const next = { ...c };
+      for (const k of Object.keys(p)) delete next[k as keyof CraneInputs];
+      return next;
+    });
     setDoc((d) => ({ ...d, inputs: { ...d.inputs, ...p } }));
   }, []);
+
+  const applyDescription = (o: ParseOutcome): void => {
+    if (Object.keys(o.fields).length > 0) {
+      setServerIssues([]);
+      setDoc((d) => ({ ...d, inputs: { ...d.inputs, ...o.fields } }));
+      const next: Chips = {};
+      for (const f of o.fromText) next[f.field] = { kind: 'text', reason: `Read "${f.matched.trim()}" in your description.` };
+      for (const a of o.assumed) next[a.field] = { kind: 'assumed', reason: a.reason };
+      setChips((c) => ({ ...c, ...next }));
+      setTab('inputs');
+    }
+    notify(o.message, Object.keys(o.fields).length ? 'success' : 'info');
+  };
 
   const applySaved = useCallback(
     (d: Design) => {
@@ -190,8 +232,9 @@ function Editor({ initial }: { initial: Baseline }) {
       clearDraft(d.id);
       setBase(b);
       setDoc(b.doc);
+      setChips({});
       setServerIssues([]);
-      qc.setQueryData(['design', d.id], { design: d, issues: [] });
+      qc.setQueryData(['design', d.id], { design: d, issues: [], checks: [] });
       void qc.invalidateQueries({ queryKey: ['designs'] });
     },
     [base.id, qc],
@@ -199,7 +242,7 @@ function Editor({ initial }: { initial: Baseline }) {
 
   const handleSaveError = useCallback(
     (e: unknown, retry: () => void) => {
-      if (e instanceof ApiProblem && e.status === 409 && e.code === 'revision_conflict') {
+      if (e instanceof ApiProblem && e.status === 409 && e.code === 'version_conflict') {
         setConflict(e.body.current as Design);
       } else if (e instanceof ApiProblem && (e.status === 400 || e.status === 422)) {
         setServerIssues(e.issues);
@@ -218,7 +261,7 @@ function Editor({ initial }: { initial: Baseline }) {
     async (d: Doc, asCopy: boolean): Promise<void> => {
       const { design } = await api.createDesign({ name: d.name.trim(), notes: d.notes, inputs: d.inputs });
       applySaved(design);
-      notify(asCopy ? `Saved a copy as "${design.name}".` : 'Saved.', 'success');
+      notify(asCopy ? `Saved a copy as "${design.name}".` : 'Saved as v1.', 'success');
       navigate(`/design/${design.id}`, { replace: true, state: { design } });
     },
     [applySaved, navigate, notify],
@@ -236,19 +279,19 @@ function Editor({ initial }: { initial: Baseline }) {
     }
     setSaving(true);
     try {
-      if (base.id === null || base.revision === null) {
+      if (base.id === null || base.version === null) {
         await create(doc, false);
       } else {
-        const { design } = await api.updateDesign(base.id, { name: doc.name.trim(), notes: doc.notes, inputs: doc.inputs, revision: base.revision });
+        const { design } = await api.updateDesign(base.id, { name: doc.name.trim(), notes: doc.notes, inputs: doc.inputs, expectedVersion: base.version });
         applySaved(design);
-        notify(`Saved as revision ${design.revision}.`, 'success');
+        notify(`Saved as v${design.version}.`, 'success');
       }
     } catch (e) {
       handleSaveError(e, () => void save());
     } finally {
       setSaving(false);
     }
-  }, [applySaved, base.id, base.revision, create, doc, handleSaveError, nameError, notify]);
+  }, [applySaved, base.id, base.version, create, doc, handleSaveError, nameError, notify]);
 
   const saveAsCopy = useCallback(async (): Promise<void> => {
     if (nameError || hasErrors(analyze(doc.inputs).issues)) {
@@ -277,14 +320,34 @@ function Editor({ initial }: { initial: Baseline }) {
     setSaving(true);
     try {
       if (choice === 'overwrite') {
-        const { design } = await api.updateDesign(theirs.id, { name: doc.name.trim(), notes: doc.notes, inputs: doc.inputs, revision: theirs.revision });
+        const { design } = await api.updateDesign(theirs.id, { name: doc.name.trim(), notes: doc.notes, inputs: doc.inputs, expectedVersion: theirs.version, note: `Overwrote v${theirs.version}` });
         applySaved(design);
-        notify(`Saved as revision ${design.revision}, replacing the other changes.`, 'success');
+        notify(`Saved as v${design.version}. The other changes are still in the version history.`, 'success');
       } else {
         await create({ ...doc, name: `Copy of ${doc.name}`.slice(0, 120) }, true);
       }
     } catch (e) {
       handleSaveError(e, () => void resolveConflict(choice));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const restoreVersion = async (n: number): Promise<void> => {
+    if (!base.id || base.version === null) return;
+    setSaving(true);
+    try {
+      const { design } = await api.restoreVersion(base.id, n, base.version);
+      applySaved(design);
+      setVersionsOpen(false);
+      notify(`Restored v${n} as v${design.version}.`, 'success');
+    } catch (e) {
+      if (e instanceof ApiProblem && e.status === 409) {
+        setVersionsOpen(false);
+        setConflict(e.body.current as Design);
+      } else {
+        notify(e instanceof ApiProblem ? e.message : 'Could not restore.', 'error', () => void restoreVersion(n));
+      }
     } finally {
       setSaving(false);
     }
@@ -312,14 +375,14 @@ function Editor({ initial }: { initial: Baseline }) {
       return;
     }
     const name = doc.name.trim() || NEW_NAME;
-    const file = `${fileSlug(name)}-rev${shownRevision}`;
+    const file = `${fileSlug(name)}-v${shownVersion}`;
     setExporting(true);
     try {
       if (format === 'png') {
-        const svg = sceneToSvg(buildScene(a.model, { name, revision: shownRevision, date: today() }), { standalone: true });
+        const svg = sceneToSvg(buildScene(a.model, { name, revision: shownVersion, date: today() }), { standalone: true });
         downloadBlob(await svgToPngBlob(svg), `${file}.png`);
       } else {
-        downloadBlob(await api.exportFile(format, { inputs: doc.inputs, name, revision: shownRevision }), `${file}.${format}`);
+        downloadBlob(await api.exportFile(format, { inputs: doc.inputs, name, version: shownVersion }), `${file}.${format}`);
       }
       notify(`Exported ${format.toUpperCase()}.`, 'success');
     } catch (e) {
@@ -327,6 +390,25 @@ function Editor({ initial }: { initial: Baseline }) {
     } finally {
       setExporting(false);
     }
+  };
+
+  // ---- hover linking: drawing / dimension list <-> input fields ----
+  const onDimHover = useCallback((key: string | null): void => setHovered(key), []);
+  const onFieldHover = useCallback((field: string | null): void => {
+    setHoverField(field);
+    setHovered(field ? (FIELD_TO_DIM[field] ?? null) : null);
+  }, []);
+  const linkedField = hovered ? (DIM_TO_FIELD[hovered] ?? null) : hoverField;
+  const pickField = (field: string): void => {
+    setTab('inputs');
+    setTimeout(() => {
+      const el = document.getElementById(`field-${field}`);
+      el?.closest('.MuiAccordion-root')?.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
+      setTimeout(() => {
+        el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el?.querySelector<HTMLElement>('input, [role="combobox"]')?.focus({ preventScroll: true });
+      }, 80);
+    }, 50);
   };
 
   // ---- panels ----
@@ -342,30 +424,40 @@ function Editor({ initial }: { initial: Baseline }) {
         inputs={doc.inputs}
         issues={issues}
         notes={doc.notes}
+        chips={chips}
         onChange={patch}
         onNotes={(notes) => setDoc((d) => ({ ...d, notes }))}
         onPreset={(inputs: CraneInputs, label) => {
           setServerIssues([]);
+          setChips({});
           setDoc((d) => ({ ...d, inputs: { ...inputs }, name: base.id || d.name !== NEW_NAME ? d.name : label }));
         }}
+        onFieldHover={onFieldHover}
+        top={<DescribeCrane onApply={applyDescription} onError={(m) => notify(m, 'warning')} />}
       />
     </Stack>
   );
-  const dimsPanel = shown ? <CalcPanel dims={shown.dims} hovered={hovered} onHover={setHovered} dimmed={stale} /> : <Alert severity="info">Fix the inputs to see calculated dimensions.</Alert>;
-  const assumptionsPanel = shown ? <AssumptionsPanel assumptions={shown.assumptions} dimmed={stale} /> : null;
-  const viewer = <DrawingViewer svg={shown?.svg ?? null} dims={shown?.dims ?? []} stale={stale} hovered={hovered} onHover={setHovered} />;
+  const none = <Alert severity="info">Fix the inputs to see this.</Alert>;
+  const checksPanel = shown ? <ChecksPanel checks={shown.checks} dimmed={stale} /> : none;
+  const dimsPanel = shown ? <CalcPanel dims={shown.dims} hovered={hovered} onHover={onDimHover} dimmed={stale} /> : none;
+  const dataPanel = shown ? (
+    <Stack spacing={3}>
+      <TechnicalPanel rows={shown.rows} onHoverField={(f) => setHoverField(f)} onPickField={pickField} dimmed={stale} />
+      <AssumptionsPanel assumptions={shown.assumptions} dimmed={stale} />
+    </Stack>
+  ) : (
+    none
+  );
+  const viewer = <DrawingViewer svg={shown?.svg ?? null} dims={shown?.dims ?? []} stale={stale} hovered={hovered} onHover={onDimHover} />;
 
   const badge = (label: string, count: number, color: 'error' | 'warning') => (count > 0 ? <Badge badgeContent={count} color={color} sx={{ '& .MuiBadge-badge': { right: -14, top: 10 } }}>{label}</Badge> : label);
   const inputsLabel = badge('Inputs', errorCount || warningCount, errorCount ? 'error' : 'warning');
+  const failing = shown?.checks.filter((c) => c.status === 'warn' || c.status === 'fail').length ?? 0;
+  const checksLabel = badge('Checks', failing, 'warning');
+  const leftTab: TabId = tab === 'drawing' ? 'inputs' : tab;
 
   const toolbar = (
-    <Stack
-      direction="row"
-      spacing={1}
-      alignItems="center"
-      className="no-print"
-      sx={{ px: { xs: 1.5, md: 2 }, py: 1, borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper', flexWrap: 'wrap', rowGap: 1 }}
-    >
+    <Stack direction="row" spacing={1} alignItems="center" className="no-print" sx={{ px: { xs: 1.5, md: 2 }, py: 1, borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper', flexWrap: 'wrap', rowGap: 1 }}>
       <IconButton component={RouterLink} to="/" aria-label="Back to my designs" size="small">
         <ArrowBack />
       </IconButton>
@@ -382,26 +474,30 @@ function Editor({ initial }: { initial: Baseline }) {
       {dirty ? (
         <Chip size="small" color="warning" variant="outlined" label="Unsaved changes" role="status" data-testid="dirty-chip" />
       ) : (
-        <Chip size="small" variant="outlined" label={base.id ? `Saved · rev ${base.revision}${base.updatedAt ? ` · ${formatDate(base.updatedAt)}` : ''}` : 'Not saved yet'} data-testid="saved-chip" />
+        <Chip size="small" variant="outlined" label={base.id ? `Saved v${base.version}${base.updatedAt ? ` · ${formatDate(base.updatedAt)}` : ''}` : 'Not saved yet'} data-testid="saved-chip" />
       )}
+      <Tooltip title="Undo (Ctrl+Z)">
+        <span>
+          <IconButton size="small" aria-label="Undo" onClick={history.undo} disabled={!history.canUndo}>
+            <Undo />
+          </IconButton>
+        </span>
+      </Tooltip>
+      <Tooltip title="Redo (Ctrl+Y)">
+        <span>
+          <IconButton size="small" aria-label="Redo" onClick={history.redo} disabled={!history.canRedo}>
+            <Redo />
+          </IconButton>
+        </span>
+      </Tooltip>
       <Box sx={{ flex: 1 }} />
-      <Button
-        variant="contained"
-        startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <Save />}
-        onClick={() => void save()}
-        disabled={saving || (!dirty && base.id !== null)}
-        data-testid="save-button"
-      >
+      <Button variant="outlined" startIcon={<History />} onClick={() => setVersionsOpen(true)} data-testid="versions-button" disabled={!base.id}>
+        Versions
+      </Button>
+      <Button variant="contained" startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <Save />} onClick={() => void save()} disabled={saving || (!dirty && base.id !== null)} data-testid="save-button">
         {saving ? 'Saving…' : 'Save'}
       </Button>
-      <Button
-        variant="outlined"
-        startIcon={exporting ? <CircularProgress size={16} /> : <FileDownload />}
-        onClick={(e) => setExportAnchor(e.currentTarget)}
-        disabled={exporting || errorCount > 0}
-        aria-haspopup="menu"
-        data-testid="export-button"
-      >
+      <Button variant="outlined" startIcon={exporting ? <CircularProgress size={16} /> : <FileDownload />} onClick={(e) => setExportAnchor(e.currentTarget)} disabled={exporting || errorCount > 0} aria-haspopup="menu" data-testid="export-button">
         Export
       </Button>
       <IconButton aria-label="More actions" onClick={(e) => setMoreAnchor(e.currentTarget)} size="small">
@@ -428,18 +524,22 @@ function Editor({ initial }: { initial: Baseline }) {
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', flex: { xs: 1, lg: 'none' }, minHeight: 0, height: { lg: 'calc(100dvh - 48px)' } }}>
+      {linkedField && /^\w+$/.test(linkedField) && (
+        <style>{`#field-${linkedField}{outline:2px solid #d97706;outline-offset:4px;border-radius:3px;background:rgba(217,119,6,.08)}`}</style>
+      )}
       {toolbar}
 
       {wide ? (
         <Box sx={{ display: 'flex', flex: 1, minHeight: 0 }}>
           <Box sx={{ width: leftW, flexShrink: 0, display: 'flex', flexDirection: 'column', minHeight: 0, bgcolor: 'background.default' }} className="no-print">
-            <Tabs value={tab === 'drawing' ? 'inputs' : tab} onChange={(_e, v: TabId) => setTab(v)} variant="fullWidth" aria-label="Design panels" sx={{ borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
+            <Tabs value={leftTab} onChange={(_e, v: TabId) => setTab(v)} variant="fullWidth" aria-label="Design panels" sx={{ borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
               <Tab value="inputs" label={inputsLabel} id="tab-inputs" aria-controls="panel-inputs" />
+              <Tab value="checks" label={checksLabel} id="tab-checks" aria-controls="panel-checks" />
               <Tab value="dims" label="Dimensions" id="tab-dims" aria-controls="panel-dims" />
-              <Tab value="assumptions" label="Assumptions" id="tab-assumptions" aria-controls="panel-assumptions" />
+              <Tab value="data" label="Data" id="tab-data" aria-controls="panel-data" />
             </Tabs>
-            <Box role="tabpanel" id={`panel-${tab === 'drawing' ? 'inputs' : tab}`} aria-labelledby={`tab-${tab === 'drawing' ? 'inputs' : tab}`} sx={{ flex: 1, overflowY: 'auto', p: 2 }}>
-              {tab === 'dims' ? dimsPanel : tab === 'assumptions' ? assumptionsPanel : inputsPanel}
+            <Box role="tabpanel" id={`panel-${leftTab}`} aria-labelledby={`tab-${leftTab}`} sx={{ flex: 1, overflowY: 'auto', p: 2 }}>
+              {leftTab === 'checks' ? checksPanel : leftTab === 'dims' ? dimsPanel : leftTab === 'data' ? dataPanel : inputsPanel}
             </Box>
           </Box>
           <ResizeHandle width={leftW} onChange={setLeftW} />
@@ -447,20 +547,24 @@ function Editor({ initial }: { initial: Baseline }) {
         </Box>
       ) : (
         <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-          <Tabs value={tab} onChange={(_e, v: TabId) => setTab(v)} variant="fullWidth" aria-label="Design panels" className="no-print" sx={{ borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
+          <Tabs value={tab} onChange={(_e, v: TabId) => setTab(v)} variant="scrollable" scrollButtons="auto" aria-label="Design panels" className="no-print" sx={{ borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
             <Tab value="inputs" label={inputsLabel} id="tab-inputs" aria-controls="panel-inputs" />
             <Tab value="drawing" label="Drawing" id="tab-drawing" aria-controls="panel-drawing" />
+            <Tab value="checks" label={checksLabel} id="tab-checks" aria-controls="panel-checks" />
             <Tab value="dims" label="Dims" id="tab-dims" aria-controls="panel-dims" />
-            <Tab value="assumptions" label="Notes" id="tab-assumptions" aria-controls="panel-assumptions" />
+            <Tab value="data" label="Data" id="tab-data" aria-controls="panel-data" />
           </Tabs>
           <Box role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} sx={{ flex: 1, minHeight: 0, overflowY: tab === 'drawing' ? 'hidden' : 'auto', p: tab === 'drawing' ? 0 : 2, display: 'flex', flexDirection: 'column' }}>
             {tab === 'inputs' && inputsPanel}
             {tab === 'drawing' && <Box sx={{ flex: 1, minHeight: 420 }}>{viewer}</Box>}
+            {tab === 'checks' && checksPanel}
             {tab === 'dims' && dimsPanel}
-            {tab === 'assumptions' && assumptionsPanel}
+            {tab === 'data' && dataPanel}
           </Box>
         </Box>
       )}
+
+      <VersionsDialog open={versionsOpen} designId={base.id} currentVersion={base.version} dirty={dirty} busy={saving} onClose={() => setVersionsOpen(false)} onRestore={(n) => void restoreVersion(n)} />
 
       {/* leaving with unsaved changes */}
       <Dialog open={blocker.state === 'blocked'} aria-labelledby="leave-title">
@@ -483,12 +587,12 @@ function Editor({ initial }: { initial: Baseline }) {
         </DialogActions>
       </Dialog>
 
-      {/* someone (or another tab) saved a newer revision */}
+      {/* someone (or another tab) saved a newer version */}
       <Dialog open={!!conflict} aria-labelledby="conflict-title">
         <DialogTitle id="conflict-title">This design was changed elsewhere</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            Revision {conflict?.revision} was saved{conflict ? ` on ${formatDate(conflict.updatedAt)}` : ''}, after you opened revision {base.revision}. Saving now would replace those changes. What would you like to do?
+            Version {conflict?.version} was saved{conflict ? ` on ${formatDate(conflict.updatedAt)}` : ''}, after you opened version {base.version}. Saving now makes yours the newest; the other version stays in the history. What would you like to do?
           </DialogContentText>
         </DialogContent>
         <DialogActions sx={{ flexWrap: 'wrap', gap: 1, justifyContent: 'flex-end' }}>
@@ -496,7 +600,7 @@ function Editor({ initial }: { initial: Baseline }) {
           <Button onClick={() => void resolveConflict('theirs')}>Load the newer version (discard mine)</Button>
           <Button onClick={() => void resolveConflict('copy')}>Save mine as a copy</Button>
           <Button variant="contained" color="warning" onClick={() => void resolveConflict('overwrite')}>
-            Overwrite with mine
+            Save mine as the newest
           </Button>
         </DialogActions>
       </Dialog>
@@ -504,7 +608,7 @@ function Editor({ initial }: { initial: Baseline }) {
       <Dialog open={confirmDelete} onClose={() => setConfirmDelete(false)} aria-labelledby="del-title">
         <DialogTitle id="del-title">Delete this design?</DialogTitle>
         <DialogContent>
-          <DialogContentText>"{base.doc.name}" will be permanently deleted. This cannot be undone.</DialogContentText>
+          <DialogContentText>"{base.doc.name}" and all its versions will be permanently deleted. This cannot be undone.</DialogContentText>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setConfirmDelete(false)}>Cancel</Button>
@@ -513,7 +617,6 @@ function Editor({ initial }: { initial: Baseline }) {
           </Button>
         </DialogActions>
       </Dialog>
-
     </Box>
   );
 }
@@ -549,15 +652,7 @@ function ResizeHandle({ width, onChange }: { width: number; onChange: (w: number
         if (e.key === 'ArrowLeft') onChange(clamp(width - 24));
         if (e.key === 'ArrowRight') onChange(clamp(width + 24));
       }}
-      sx={{
-        width: 6,
-        cursor: 'col-resize',
-        flexShrink: 0,
-        bgcolor: 'divider',
-        '&:hover, &:focus-visible': { bgcolor: 'secondary.main' },
-        '&:focus-visible': { outline: 'none' },
-        touchAction: 'none',
-      }}
+      sx={{ width: 6, cursor: 'col-resize', flexShrink: 0, bgcolor: 'divider', '&:hover, &:focus-visible': { bgcolor: 'secondary.main' }, '&:focus-visible': { outline: 'none' }, touchAction: 'none' }}
     />
   );
 }

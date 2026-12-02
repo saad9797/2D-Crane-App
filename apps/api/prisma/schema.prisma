@@ -20,23 +20,41 @@ model User {
 }
 
 model Design {
-  id            String   @id @default(cuid())
-  userId        String
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name          String
-  notes         String   @default("")
-  craneType     String
-  /// Denormalised from `inputs` (kept in sync by the API) so lists can sort and filter without JSON paths.
-  capacityT     Float
-  spanM         Float
-  /// Validated CraneInputs (packages/shared). Shape is versioned by `schemaVersion`.
-  inputs        Json
-  schemaVersion Int      @default(1)
-  /// Optimistic-concurrency token: incremented on every successful update.
-  revision      Int      @default(1)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id             String          @id @default(cuid())
+  userId         String
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name           String
+  notes          String          @default("")
+  craneType      String
+  /// Denormalised from the current version (kept in sync by the API) so lists can sort and filter without JSON paths.
+  capacityT      Float
+  spanM          Float
+  /// Number of the newest DesignVersion. The optimistic-concurrency token: saves send the version they last saw.
+  currentVersion Int             @default(1)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  versions       DesignVersion[]
 
   @@index([userId, updatedAt])
   @@index([userId, name])
+}
+
+/// Every save inserts a new immutable version; restoring an old one inserts a copy as the newest.
+model DesignVersion {
+  id            String   @id @default(cuid())
+  designId      String
+  design        Design   @relation(fields: [designId], references: [id], onDelete: Cascade)
+  n             Int
+  /// Shape of `inputs` (packages/shared SCHEMA_VERSION when saved); old shapes are migrated on read.
+  schemaVersion Int
+  /// Engine that produced `checks` (packages/shared ENGINE_VERSION).
+  engineVersion Int
+  /// Validated CraneInputs.
+  inputs        Json
+  /// Design checks (evaluateDesign) at the time of saving.
+  checks        Json
+  note          String?
+  createdAt     DateTime @default(now())
+
+  @@unique([designId, n])
 }

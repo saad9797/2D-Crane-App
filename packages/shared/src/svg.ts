@@ -48,7 +48,7 @@ function primToSvg(p: Prim): string {
       const rot = p.rot ? ` transform="rotate(${-p.rot} ${n(p.x)} ${n(p.y)})"` : '';
       const data = dataAttrs(p);
       const style = `${p.bold ? ' font-weight="700"' : ''}${p.italic ? ' font-style="italic"' : ''}`;
-      return `<text class="t" x="${n(p.x)}" y="${n(p.y)}" font-size="${n(p.size)}" text-anchor="${anchor}"${style}${rot}${data}>${escapeXml(p.text)}</text>`;
+      return `<text class="t"${p.est ? ' data-est="1"' : ''} x="${n(p.x)}" y="${n(p.y)}" font-size="${n(p.size)}" text-anchor="${anchor}"${style}${rot}${data}>${escapeXml(p.text)}</text>`;
     }
   }
 }

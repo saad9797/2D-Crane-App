@@ -36,6 +36,7 @@ export function DrawingViewer({ svg, dims, stale, hovered, onHover }: Props) {
   const [tf, setTf] = useState<Tf>({ k: 1, x: 0, y: 0 });
   const [views, setViews] = useState<ViewId[]>(['front', 'plan', 'end']);
   const [showDims, setShowDims] = useState(true);
+  const [showEst, setShowEst] = useState(false);
   const [tip, setTip] = useState<{ key: string; x: number; y: number } | null>(null);
   const drag = useRef<{ x: number; y: number; tx: number; ty: number; moved: boolean } | null>(null);
   const fitted = useRef(false);
@@ -142,6 +143,7 @@ export function DrawingViewer({ svg, dims, stale, hovered, onHover }: Props) {
       if (!views.includes(v)) rules.push(`[data-view="${v}"]{display:none}`);
     });
     if (!showDims) rules.push('[data-dim]{display:none}');
+    if (showEst) rules.push(`.e.dimEst{stroke:${HIGHLIGHT}!important;stroke-width:.45!important}`, `polygon.dimEst{fill:${HIGHLIGHT}!important}`, `text[data-est]{fill:${HIGHLIGHT}!important;font-weight:700}`);
     if (hoveredDim && /^\w+$/.test(hoveredDim.key)) {
       rules.push(`.e[data-dim="${hoveredDim.key}"]{stroke:${HIGHLIGHT}!important;stroke-width:.6!important}`);
       rules.push(`polygon[data-dim="${hoveredDim.key}"]{fill:${HIGHLIGHT}!important}`);
@@ -149,7 +151,7 @@ export function DrawingViewer({ svg, dims, stale, hovered, onHover }: Props) {
       rules.push(`.e[data-part="${hoveredDim.part}"]:not([data-dim]){stroke:${HIGHLIGHT}!important}`);
     }
     return rules.join('\n');
-  }, [views, showDims, hoveredDim]);
+  }, [views, showDims, showEst, hoveredDim]);
 
   return (
     <Stack sx={{ height: '100%', minHeight: 0 }}>
@@ -173,6 +175,9 @@ export function DrawingViewer({ svg, dims, stale, hovered, onHover }: Props) {
         </ToggleButtonGroup>
         <ToggleButton size="small" value="dims" selected={showDims} onChange={() => setShowDims((s) => !s)} aria-pressed={showDims} sx={{ px: 1.5 }}>
           Dimensions
+        </ToggleButton>
+        <ToggleButton size="small" value="est" selected={showEst} onChange={() => setShowEst((s) => !s)} aria-pressed={showEst} sx={{ px: 1.5 }}>
+          Highlight estimates
         </ToggleButton>
         <Divider orientation="vertical" flexItem />
         <Tooltip title="Zoom out (-)">

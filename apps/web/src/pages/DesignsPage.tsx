@@ -76,7 +76,7 @@ function DesignCard({ design, onDuplicate, onDelete }: { design: Design; onDupli
             <Typography variant="caption" color="text.secondary">
               Edited {timeAgo(design.updatedAt)}
             </Typography>
-            <Chip size="small" variant="outlined" label={`Rev ${design.revision}`} />
+            <Chip size="small" variant="outlined" label={`v${design.version}`} />
           </Stack>
           {design.notes && (
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>

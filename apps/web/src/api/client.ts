@@ -1,4 +1,4 @@
-import type { CraneInputs, DimInfo, Issue, Assumption } from '@crane/shared';
+import type { Assumption, CheckResult, CraneInputs, DimInfo, Issue, ParseOutcome, TechRow } from '@crane/shared';
 import { useSyncExternalStore } from 'react';
 
 const BASE = `${String(import.meta.env.VITE_API_URL ?? 'http://localhost:4000').replace(/\/+$/, '')}/api/v1`;
@@ -23,7 +23,8 @@ export interface Design {
   spanM: number;
   inputs: CraneInputs;
   schemaVersion: number;
-  revision: number;
+  /** Number of the newest saved version; the optimistic-concurrency token. */
+  version: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -46,6 +47,22 @@ export interface ListParams {
   pageSize: number;
 }
 export type ExportFormat = 'svg' | 'pdf' | 'dxf';
+
+export interface VersionSummary {
+  n: number;
+  note: string;
+  createdAt: string;
+  capacityT: number;
+  spanM: number;
+  current: boolean;
+}
+export interface VersionDetail {
+  n: number;
+  note: string;
+  createdAt: string;
+  inputs: CraneInputs;
+  checks: CheckResult[];
+}
 
 /** RFC 7807 problem returned by the API, or a network failure (status 0). */
 export class ApiProblem extends Error {
@@ -192,6 +209,8 @@ async function json<T>(method: string, path: string, body?: unknown, signal?: Ab
 export interface RenderResponse {
   valid: true;
   warnings: Issue[];
+  checks: CheckResult[];
+  technical: TechRow[];
   derived: { dims: DimInfo[]; assumptions: Assumption[] };
   drawing: { svg: string; sheetScale: number };
 }
@@ -206,14 +225,18 @@ export const api = {
     if (p.q?.trim()) qs.set('q', p.q.trim());
     return json<DesignList>('GET', `/designs?${qs}`, undefined, signal);
   },
-  getDesign: (id: string) => json<{ design: Design; issues: Issue[] }>('GET', `/designs/${encodeURIComponent(id)}`),
+  getDesign: (id: string) => json<{ design: Design; issues: Issue[]; checks: CheckResult[] }>('GET', `/designs/${encodeURIComponent(id)}`),
   createDesign: (body: { name: string; notes: string; inputs: CraneInputs }) => json<DesignWithWarnings>('POST', '/designs', body),
-  updateDesign: (id: string, body: { name: string; notes: string; inputs: CraneInputs; revision: number }) =>
+  updateDesign: (id: string, body: { name: string; notes: string; inputs: CraneInputs; expectedVersion: number; note?: string }) =>
     json<DesignWithWarnings>('PUT', `/designs/${encodeURIComponent(id)}`, body),
+  listVersions: (id: string) => json<{ items: VersionSummary[] }>('GET', `/designs/${encodeURIComponent(id)}/versions`),
+  getVersion: (id: string, n: number) => json<{ version: VersionDetail }>('GET', `/designs/${encodeURIComponent(id)}/versions/${n}`),
+  restoreVersion: (id: string, n: number, expectedVersion: number) => json<DesignWithWarnings>('POST', `/designs/${encodeURIComponent(id)}/versions/${n}/restore`, { expectedVersion }),
+  parseDescription: (text: string) => json<ParseOutcome>('POST', '/design/parse', { text }),
   duplicateDesign: (id: string) => json<DesignWithWarnings>('POST', `/designs/${encodeURIComponent(id)}/duplicate`),
   deleteDesign: (id: string) => json<void>('DELETE', `/designs/${encodeURIComponent(id)}`),
   render: (inputs: CraneInputs) => json<RenderResponse>('POST', '/render', { inputs }),
   /** Exports exactly what is on screen (unsaved edits included) and returns a Blob. */
-  exportFile: async (format: ExportFormat, body: { inputs: CraneInputs; name: string; revision: number }): Promise<Blob> =>
+  exportFile: async (format: ExportFormat, body: { inputs: CraneInputs; name: string; version: number }): Promise<Blob> =>
     (await send('POST', `/export/${format}`, body)).blob(),
 };

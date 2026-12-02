@@ -1,5 +1,7 @@
 # RESEARCH_NOTES.md
 
+> **Read the last section first** ("Second pass"): it corrects readings of the sample and supersedes parts of §1-§3 (the app is now single-girder only).
+
 Raw material for the app's domain model. Facts first, interpretation marked. Confidence scale:
 **High** = read in a standards body / industry-association document (or a manufacturer catalogue) by me;
 **Medium** = consistent across several manufacturer/engineering pages, not read in the standard itself;
@@ -195,3 +197,65 @@ Known weak spots, in order: **F-21 (hook approach)**, F-18/19/20 (hook/trolley v
 - Estimated values are marked `*` and drawn with dashed dimension lines and italic text; there is no colour-only meaning.
 - Auth is a single 12 h JWT (no refresh token). Reading another user's design id answers 403 (not 404); ids are unguessable cuids, so the leak is the existence of an id, not its content.
 - The demo account is shared by everyone who clicks "Try the demo" (it is a public account by design); its seeded designs are reset on every deploy.
+
+
+---
+
+# Second pass (v2 brief): verification, corrections and new rules
+
+Researched 2026-11-24 (later in the same session). This section **supersedes** anything above that it contradicts: the app is now single-girder only, drawn to true scale per view, with FEM groups, electrical data and a Design Checks layer.
+
+## A. The sample, read again at 5x zoom (corrections to the brief's reading)
+
+| Item | Reading |
+|---|---|
+| Trolley weight | **0.68 t** (the low-resolution text is "0.68t"; "0.6 t" in the brief is a mis-read or a rounding). The preset uses 0.68. |
+| Power supply | **380V/48V/50Hz**: the middle figure is a 48 V control voltage, not a phase count. The app therefore has *supply voltage*, *control voltage* and *frequency* as separate inputs. |
+| Weight of crane / supply power | 8.9 t / 14.3 kW (as read). |
+| Bridge paint | "E120/RAL1028". |
+| Note under Detail Z | "RAIL 50x30 Note: The lowest point of the End carriage is free from rail beam +16(?)": the last token is illegible. Detail Z (rail section) is **not built**. |
+| 8321 and 1569/1369 | Ambiguous. If 8321 is floor to rail top and 7900 is the lift, the highest hook is only **421 mm below the rail**; my estimate for a low-headroom hoist is 800 mm. I did not tune anything to fit: a rail height you enter now *determines* the hook position (rule F-18b), and the app says so (info message). |
+| 620 | Girder underside to the highest hook. Used as the low-headroom hoist headroom at 10 t (F-18). |
+| "DRAWING NOT IN SCALE" | The app draws **to true scale per view** and prints each scale. Whether the company wants schematic sheets is open question #1. |
+| Grid | 6 columns (1-6) along top and bottom, 8 rows (A-H) down the sides. Used as on the sample. A research report listed the ISO 5457 table as 8 x 6 (long x short); that is the same grid counted the other way round, so there is no real conflict. |
+
+## B. Verifications requested (with what I could and could not establish)
+
+1. **Girder deflection under FEM / EN 15011 / ISO.** Not verified. Secondary sources conflict: L/600 (single girder) and L/800 (double) attributed to EN 15011 / EN 13001-3-1; L/750 to L/1000 by duty; IS 800: L/750 up to 500 kN, L/1000 above. The only primary-document value I read is **CMAA 74: L/888** (CMAA's own buyers' guide). The app keeps L/888 as a *configurable constant* (`CONFIG.deflectionDivisor`), says "CMAA", and lists the FEM/EN limit as an engineer question. Confidence: High for "CMAA says L/888"; **no confidence** that FEM/EN agree.
+2. **FEM groups.** FEM 1.001 defines mechanism groups M1-M8 (ten utilisation classes x four load spectra; seen in a partial scan). The most repeated correspondence (two independent secondary sources) is **M3 = 1Bm, M4 = 1Am, M5 = 2m, M6 = 3m, M7 = 4m, M8 = 5m**, which matches the sample's "M5 (FEM 2m)". M1/M2 have no verified FEM name (one source says 1Cm = M2 under "legacy" notation); the app shows them as "M1"/"M2" only. A winch vendor maps FEM to ISO *crane* groups A1-A4 (a different comparison; not used). Crane groups A1-A8 are taken as the sample uses them ("FEM A5"); their utilisation/spectrum definitions were not read. Medium confidence for the M-table, Low for the A-group wording.
+3. **Single vs double girder thresholds.** Vendor ranges: single girder 1-20 t (HD) / 1-25 t (LD), spans up to 25-31.5 m; double girder 5-80 t. One source says span beyond ~31.5 m (another ~25 m, another ~30 m) pushes to double girder. The "consider double girder" hint uses **15 t or 30 m** (house default, Low-Medium), is a warning only, and does not fire for the sample (10 t / 25 m): tested.
+4. **Terminology.** Hook approach = nearest horizontal distance from the hook centreline to the runway rail centreline (biey; IS 3177 Annex A "position of hook from centre line of rails"). End approach is defined inconsistently between makers; not used. Span = rail centre to rail centre (IS 3177; CED Engineering).
+5. **ISO 5457 grid reference counts for A3.** Not confirmed from the standard. Followed the sample (6 x 8). Sheet frame (20 mm left, 10 mm elsewhere) was read in a research report quoting a BIS copy of ISO 5457.
+
+## C. New and changed rules (formula table additions)
+
+| ID | Rule | Source | Conf. | Status |
+|---|---|---|---|---|
+| F-04b | Required stiffness `I >= 888·P·L² / (48·E)`, `P = (Q + trolley)·g`, `E = 200 GPa` (configurable) | beam theory + CMAA limit; golden test 5 t / 20 m -> 2.0e-3 m⁴ | High (formula) | rule of thumb (no section is chosen) |
+| F-18b | With `railHeightAboveFloor` given: highest hook position = rail height − lift; error only if less than 100 mm below the girder | own (replaces a hard minimum that the sample itself contradicts) | Estimate | derived |
+| F-21b | Hook approach left/right: your input, else F-21 estimate | sample "Min.920/1150" | High (input) / Low (estimate) | input / estimate |
+| F-25 | Building width = span + 2 × wall clearance (sample: 25000 + 2 × 235 = 25470) | CED Engineering "about 500 mm" rule; sample | Low | estimate |
+| F-26 | Trolley weight when empty: 10 % of capacity inside calculations only; the sheet prints **TBC** | house default | Estimate | estimate |
+| F-10 | Crane weight when empty: fit to two vendor tables x 0.61 (unchanged); printed as **TBC** | vendor tables | Low | estimate |
+| F-11 | Wheel load `[(Q+Gt)(L−a)/L + Gb/2]/n`, hook at the *nearer* of the two approaches; Gb assumed to include the trolley | statics | Estimate | estimate. Reference preset: **72.3 kN vs 74.8 kN printed (−3 %)**; no constant was tuned to it. |
+| F-13 | Rail "Flat 50x30" added (limit 75 kN, borrowed from the blog's 50x50 square-bar figure) | blog table | Low | estimate |
+| F-27 | Duty wording -> group in the Tier 0 parser: light -> A3, medium/regular -> A5, heavy -> A6, continuous -> A7 | own | Estimate | always shown as "Assumed" with the reason |
+
+Not implemented, on purpose: allowable-stress checks; any CMAA-to-FEM mapping; runway-beam limits applied to the girder (AISC DG-3 L/600-L/1000 belong to the runway beam); the words "compliant" and "certified" (tested for).
+
+## D. Choices that differ from the brief's recommendations, and why
+
+* **DXF:** kept the own R12 writer (LINE/CIRCLE/TEXT, dimensions already exploded, y-flipped, UTF-safe text codes) instead of adding `@tarikjabiri/dxf`. It is parsed back by `dxf-parser` in tests. Not validated with `ezdxf audit` (no ezdxf installed here).
+* **PNG:** kept client-side canvas rendering (no native binary on Render); resvg was not tried.
+* **PDF fonts:** pdfkit with the built-in Helvetica (WinAnsi), not an embedded TTF: no ISO 3098 font licence was checked or bundled. Text outside WinAnsi is replaced by "?" in PDFs.
+* **Undo/redo:** whole-document snapshots, not Immer patches: ~35 scalar fields, one dependency fewer.
+* **Per-view scale:** the end view may use a larger scale than front and plan; each is printed under its view.
+* **Intermediate scales** (1:75, 1:125, ...) are not ISO-preferred.
+
+## E. Updated open questions for Modern Crane Co (ranked)
+
+1. True-scale or schematic sheets?  2. Which deflection limit and standard (CMAA L/888 vs FEM/EN)?  3. Hook approach and hoist headroom of your standard hoists (my estimate vs your 8321 / 7900 / 620 example).  4. What do 3800 and 4310 mean for your end carriages, and how do you size them?  5. How do you derive crane weight and supply power?  6. Standard capacity and span ranges, and where single girder stops.  7. Editable CAD dimensions (DXF DIMENSION entities) or plain geometry?  8. Your title block, status vocabulary and projection angle (first/third).  9. Wall/roof clearance rules.  10. Rail types and the rail/wheel-load pairing.
+
+## F. Limitations to state to reviewers
+
+Preliminary sizing aid, not a certified design. No stress, fatigue, buckling, runway, wind or deflection check against a real section. Standards are paywalled: limits come from CMAA's own documents and secondary sources. Weights, wheel loads and the trolley mass are estimates unless you enter them. Components are schematic. Detail Z, the site mini-plan, third-angle projection, A2/automatic sheet size and a hosted LLM were **not built**.

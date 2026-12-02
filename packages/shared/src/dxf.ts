@@ -22,6 +22,7 @@ export const DXF_LAYERS: Record<string, LayerDef> = {
   DIM_EST: { colour: 30, linetype: 'DASHED' },
   TEXT: { colour: 7, linetype: 'CONTINUOUS' },
   BORDER: { colour: 7, linetype: 'CONTINUOUS' },
+  GRID: { colour: 8, linetype: 'CONTINUOUS' },
 };
 
 const LTYPES: { name: string; desc: string; pattern: number[] }[] = [

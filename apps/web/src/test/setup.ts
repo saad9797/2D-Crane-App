@@ -1,6 +1,9 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
+
+// the editor renders ~35 MUI fields; jsdom is much slower than a browser
+configure({ asyncUtilTimeout: 8000 });
 
 afterEach(() => {
   cleanup();
